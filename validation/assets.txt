@@ -1,0 +1,14 @@
+jug_01:Jug
+lambis_shell:Shell
+old_gas_mask:Mask
+gamepad:Gamepad
+bronze_shark_statue:Shark
+croissant:Croissant
+alarm_clock_01:Clock
+food_ginger_01:Ginger
+adjustable_wrench:Wrench
+watering_can_metal_01:Watering
+metal_jug:Pitcher
+vintage_video_camera:VideoCam
+horse_head:Knight
+strawberry_chocolate_cake:Cake

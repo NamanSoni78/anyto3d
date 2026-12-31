@@ -1,0 +1,35 @@
+{
+  "name": "anyto3d",
+  "version": "3.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && node scripts/serve.mjs",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "npm run build && node tests/browser.mjs",
+    "test:bike": "npm run build && node tests/bike.mjs",
+    "test:animals": "npm run build && node tests/animals.mjs",
+    "model": "node scripts/model.mjs",
+    "test:offline": "npm run build && node tests/offline.mjs",
+    "test:wildlife": "npm run build && node tests/wildlife.mjs",
+    "test:finish": "npm run build && node tests/finish.mjs",
+    "test:creative": "npm run build && node tests/creative.mjs",
+    "samples": "node scripts/sheets.mjs Tiger Grizzly Horse Wolf Cottage Porcelain Expedition Bridge Angel Villa Arch Zebra && node scripts/ranger.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "fflate": "^0.8.4",
+    "lucide": "^1.96.0",
+    "onnxruntime-web": "^1.23.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "playwright": "^1.66.1",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.3"
+  }
+}

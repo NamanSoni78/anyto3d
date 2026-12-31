@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>anyto3d · Image to 3D</title><style>/*CSS*/</style></head>
+<body>
+<header>
+  <div class="brand"><svg width="33" height="35" viewBox="0 0 36 38" fill="#fc5a1b" aria-hidden="true"><path d="m18 1 16 9-16 9L2 10zM1 13l15 8.5V37L1 28zM35 13l-15 8.5V37l15-9z"/><path d="M26 18v9l4-2v-9Z" fill="white"/></svg>anyto3d</div>
+  <span class="separator"></span><span class="subtitle">Image to 3D</span>
+  <div class="spacer"></div>
+  <button id="prompt" class="outline" title="AI prompt · 3D.md"><i data-i="Sparkles"></i><span>AI prompt</span></button>
+  <button id="guide" class="quiet" title="Capture guide"><i data-i="BookOpen"></i><span>Capture guide</span></button>
+  <span class="separator"></span>
+  <button id="projects" class="quiet" title="Project menu"><i data-i="FolderOpen"></i><span>Project</span><i data-i="ChevronDown"></i></button>
+  <button id="export" class="dark" disabled><i data-i="Download"></i>Export<span> model</span><i data-i="ChevronDown"></i></button>
+  <div class="menu" id="projectMenu" hidden>
+    <button id="new"><i data-i="FilePlus2"></i>New project</button>
+    <button id="skin"><i data-i="Cuboid"></i>Import character skin</button>
+    <button id="loadSheet"><i data-i="Grid2x2"></i>Split a 3 × 2 sheet</button>
+    <button id="open"><i data-i="FolderOpen"></i>Open project</button>
+    <button id="save"><i data-i="Save"></i>Save project</button>
+    <button id="model"><i data-i="Box"></i>Import 3D model</button><button id="classic"><i data-i="Cuboid"></i>Original Image to 3D</button><button id="sample"><i data-i="Camera"></i>Load camera sample</button>
+  </div>
+  <div class="menu" id="exportMenu" hidden>
+   <button data-format="glb"><i data-i="Box"></i><div>GLB <small>Mesh with color textures</small></div></button>
+   <button data-format="stl"><i data-i="Printer"></i><div>STL <small>Geometry only · scaled in mm</small></div></button>
+   <button data-format="obj"><i data-i="Network"></i><div>OBJ <small>Geometry with UV coordinates</small></div></button>
+   <button data-format="png"><i data-i="Camera"></i><div>PNG <small>Transparent snapshot</small></div></button>
+   <button data-format="maps" hidden><i data-i="Palette"></i><div>Texture ZIP <small>PNG maps + material settings</small></div></button>
+   <button data-format="zip"><i data-i="FolderArchive"></i><div>Six-view ZIP <small>Six transparent PNGs</small></div></button>
+   <button data-format="depthzip" hidden><i data-i="FolderArchive"></i><div>Depth ZIP <small>Six images + calibrated depth</small></div></button>
+   <label class="scale">Longest side in mm<input id="mm" type="number" value="100" min=".01" max="10000000" step="any"></label>
+  </div>
+</header>
+<main>
+ <aside>
+  <section id="finishPanel" hidden>
+   <div class="sectionTitle"><h2>Surface finish</h2><span class="spacer"></span><button id="finishDone" class="outline">Done</button></div>
+   <div id="textureSamples"></div>
+   <div class="tabs"><button id="lit" class="active">Studio light</button><button id="flat">Base color</button></div>
+   <select id="studioPreset" aria-label="Light environment"></select>
+   <div id="finishFields" ></div>
+   <p class="hint" id="finishInfo"></p>
+   <div class="row"><button id="resetFinish" class="outline">Reset all</button><button class="primary" id="getMaps"><i data-i="Download"></i>Texture ZIP</button></div>
+  </section>
+  <section id="meshPanel" hidden><h2>Imported model</h2><p id="fileInfo" class="hint"></p><label>Rotate by 90°</label><div class="row"><button class="outline" data-axis="x">X</button><button class="outline" data-axis="y">Y</button><button class="outline" data-axis="z">Z</button></div>
+<button class="primary" id="convert">Capture six views</button><p class="hint">Create a new image project from the model’s six sides. Export the original before reconstructing.</p><button class="outline" id="other">Import another model</button><button class="outline" id="back">New photo project</button></section>
+  <section class="sources">
+   <div class="sectionTitle"><h2>Source images</h2><span class="spacer"></span><button id="inspectViews" hidden>Check views</button><span id="count"></span></div>
+   <div class="animalRow"><p class="hint">Six views of one subject</p><button id="animals">Examples ↗</button></div>
+   <div class="row uploads"><button id="archive"><i data-i="FolderArchive"></i>Upload ZIP</button><button id="import"><i data-i="ImagePlus"></i>Images</button></div>
+   <div id="cards"></div>
+  </section>
+  <section class="settings">
+    <div class="sectionTitle"><h2>Reconstruction</h2><span class="spacer"></span><button id="finish" hidden><i data-i="Palette"></i>Finish</button><button id="advanced" class="icon" title="Advanced settings"><i data-i="SlidersHorizontal"></i></button></div>
+    <label>Mesh detail</label>
+    <div class="tabs" id="detail"><button data-res="88">Draft</button><button class="active" data-res="160">Standard</button><button data-res="240">Fine</button></div>
+    <label for="shape">Shape</label>
+    <div class="select"><i data-i="Shapes"></i><select id="shape">
+      <option value="auto">Auto detect</option><option value="wildlife">Wildlife · four legs</option><option value="organic">Animal · organic</option><option value="building">House or monument</option><option value="winged">Winged figure</option><option value="blocks">Voxel blocks</option><option value="sculpt">Sculpture · vertical</option><option value="vessel">Open bowl, jug or vase</option><option value="hard">Preserve edges</option><option value="y">Rounded · vertical axis</option><option value="x">Rounded · side axis</option><option value="z">Rounded · front axis</option>
+    </select><i data-i="ChevronDown"></i></div>
+    <label id="depthRow" hidden><i data-i="Sparkles"></i>AI surface detail<input id="withAI" type="checkbox" role="switch" aria-label="AI surface detail"></label>
+  </section>
+  <section class="build">
+    <button id="generate" class="primary"><i data-i="Box"></i>Generate model</button>
+    <small><i data-i="LockKeyhole"></i>Processed locally on your device</small>
+  </section>
+ </aside>
+ <article>
+   <div id="viewport"></div>
+   <div class="topbar">
+    <div class="title"><input id="name" aria-label="Project name" value="Tiger" maxlength="48"><button class="icon" id="rename" title="Rename project"><i data-i="Pencil"></i></button><span id="example">Sample</span></div>
+    <div class="tabs" id="modes">
+     <button class="active" data-mode="texture" title="Textured"><i data-i="Box"></i><span>Textured</span></button>
+     <button data-mode="solid" title="Solid"><i data-i="Cuboid"></i><span>Solid</span></button>
+     <button data-mode="wire" title="Wireframe"><i data-i="Network"></i><span>Wireframe</span></button>
+     <button hidden id="compare" title="Compare with source"><i data-i="Columns2"></i><span>Compare</span></button>
+    </div>
+   </div>
+   <div id="viewerTools">
+    <button class="icon" id="expand" title="Expand viewport"><i data-i="Maximize"></i></button>
+    <button class="icon" id="center" title="Reset camera"><i data-i="Scan"></i></button>
+    <hr>
+    <button class="icon" id="plus" title="Zoom in"><i data-i="Plus"></i></button>
+    <button class="icon" id="minus" title="Zoom out"><i data-i="Minus"></i></button>
+    <hr>
+    <button id="support" class="icon" title="Texture coverage" hidden><i data-i="ScanLine"></i></button>
+    <button class="icon" id="look"  title="Lighting and backdrop"><i data-i="Sun"></i></button><button class="icon" id="spin" title="Auto rotate"><i data-i="Rotate3d"></i></button>
+    <button class="icon active" id="grid" title="Toggle grid"><i data-i="Grid2x2"></i></button>
+   </div>
+   <div id="supportKey" hidden><span>Direct</span><span>Grazing</span><span>Estimated</span></div>
+   <canvas id="axes"  width="180" height="180"></canvas>
+   <div id="angles"><button id="iso" title="Perspective"><i data-i="Box"></i></button></div>
+   <div hidden id="tips"><span><i data-i="Mouse"></i>Drag to rotate</span><span>Scroll to zoom</span><span>Right drag to pan</span></div>
+   <div id="empty" hidden><i data-i="ScanLine"></i><h2>Your model will appear here</h2><p>Add six views and generate your model.</p><button class="outline" id="demo">Try sample images</button></div>
+   <div id="loading" hidden><div class="progress"><i data-i="LoaderCircle"></i><strong id="stage"></strong><progress max="100" value="0"></progress><button id="cancel" class="quiet">Cancel</button></div></div>
+   <footer>
+    <span id="state"></span><span id="stats"></span><span class="spacer"></span>
+    <button class="quiet" id="fit" title="View silhouette overlap" hidden></button>
+   </footer>
+ </article>
+</main>
+<div id="classicPanel" hidden><div><button id="return" class="dark">← anyto3d</button><span>Original Image to 3D · Export before returning. Optional neural depth downloads model files.</span></div></div>
+<div id="toast" role="status" hidden></div>
+<input id="zipfile" type="file" accept=".zip" hidden><input id="modelFile" type="file" accept=".glb,.obj,.stl,.ply" hidden>
+<input id="sheetFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<input id="skinFile" type="file" hidden accept="image/png">
+<input id="photos" type="file" multiple accept=".zip,image/png,image/jpeg,image/webp" hidden>
+<input id="single" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<input id="projectFile" type="file" accept=".anyto3d,.mech3d,.json" hidden>
+<dialog id="modal"><div class="sectionTitle"><h2 id="dialogTitle"></h2><span class="spacer"></span><button id="close" class="icon" title="Close"><i data-i="X"></i></button></div><div id="content"></div></dialog>
+<!--ARCHIVES-->
+<script>/*APP*/</script></body></html>

@@ -1,0 +1,16 @@
+street_rat:Rat
+vintage_binocular:FieldGlass
+concrete_cat_statue:Cat
+horse_statue_01:Stallion
+bronze_whale_statue:Whale
+rubber_boots:Boots
+vintage_suitcase:Suitcase
+fishermans_hat:Hat
+barrel_stove:Stove
+vintage_radio_transceiver:Radio
+binoculars:Binoculars
+vintage_hand_drill:Drill
+food_avocado_01:Avocado
+digital_wrist_watch:Watch
+potted_plant_01:Plant
+vintage_oil_lamp:Lamp

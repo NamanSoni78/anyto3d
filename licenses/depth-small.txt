@@ -1,0 +1,13 @@
+The full offline edition includes the quantized ONNX conversion of Depth Anything V2 Small.
+
+Original project and model by Lihe Yang, Bingyi Kang, Zilong Huang, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao, 2024
+https://github.com/DepthAnything/Depth-Anything-V2
+https://huggingface.co/depth-anything/Depth-Anything-V2-Small
+
+ONNX conversion from the onnx-community repository
+https://huggingface.co/onnx-community/depth-anything-v2-small
+Revision 4472b7362082ad9968fee890ca0f1e5aca36b93d, onnx/model_quantized.onnx
+Model file used unchanged, compressed for storage.
+Distributed under Apache License 2.0. Full license in Apache-2.0.txt.
+
+ONNX Runtime Web 1.23.2 by Microsoft Corporation, MIT license. See onnxruntime.txt and onnxruntime-notices.txt.
