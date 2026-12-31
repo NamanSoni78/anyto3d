@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:web": "node scripts/build.mjs --web",
     "start": "npm run build && node scripts/serve.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "npm run build && node tests/browser.mjs",

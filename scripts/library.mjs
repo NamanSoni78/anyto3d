@@ -54,11 +54,13 @@ function preview(bytes) {
     }
   return 'data:image/png;base64,' + PNG.sync.write(o).toString('base64')
 }
-export function library() {
+export function library(saveExample = null) {
   let scripts = ''
   const examples = catalogue.map(([id, title, description]) => {
     const data = id === 'Camera' ? null : read('samples/' + id + '.zip')
-    if (data)
+    const url = saveExample && data && id !== 'Tiger' ? 'examples/' + id + '.zip' : null
+    if (url) saveExample(url, data)
+    else if (data)
       scripts +=
         '<script type="application/octet-stream" id="pack' +
         id +
@@ -68,7 +70,7 @@ export function library() {
     const png = data
       ? Buffer.from(unzipSync(data, { filter: (e) => e.name === 'Front.png' })['Front.png'])
       : read('samples/Front.png')
-    return { id, title, description, thumbnail: preview(png) }
+    return { id, title, description, thumbnail: preview(png), url }
   })
   return { scripts, examples }
 }

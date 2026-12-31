@@ -1754,16 +1754,42 @@ $('#animals').onclick = () => {
     '<p>Choose a subject to replace this project, or download its source ZIP. The five mammals, winged statue, vehicle, buildings, arch and jar use AI-generated views. The ranger uses an original pixel skin. The tiger also has a hand-measured anatomy guide. Additional objects use Poly Haven materials and meshes (CC0) rendered to color images. Cher Ami uses renders and depth from a Smithsonian Open Access scan (CC0).</p><div class="animalGallery"></div><details><summary>Calibrated depth tests</summary><div class="animalGallery calibration"></div></details>',
     'library'
   )
-  for (const { id, title, description, thumbnail } of EXAMPLES) {
+  for (const { id, title, description, thumbnail, url } of EXAMPLES) {
     const card = document.createElement('div')
     card.className = 'sampleCard'
     const b = document.createElement('button')
     b.dataset.example = id
     b.innerHTML =
       '<img alt="" src="' + thumbnail + '"><b>' + title + '</b><small>' + description + '</small>'
-    b.onclick = () => {
-      modal.close()
-      loadExample(id)
+    b.onclick = async () => {
+      if (!url) {
+        modal.close()
+        return loadExample(id)
+      }
+      // Keep the library open until the ZIP is available. Closing it
+      // cancels the request so a slow response cannot replace a new project.
+      const controller = new AbortController()
+      const cancel = () => controller.abort()
+      modal.addEventListener('close', cancel, { once: true })
+      const buttons = all('[data-example]')
+      for (const button of buttons) button.disabled = true
+      const label = b.querySelector('small')
+      label.textContent = 'Loading…'
+      try {
+        const response = await fetch(url, { signal: controller.signal })
+        if (!response.ok) throw Error('Failed to load example')
+        const blob = await response.blob()
+        if (!modal.open || !b.isConnected || controller.signal.aborted) return
+        modal.close()
+        await importArchive(new File([blob], id + '.zip', { type: 'application/zip' }), true)
+      } catch {
+        if (!controller.signal.aborted && b.isConnected)
+          label.textContent = 'Download failed. Click to retry.'
+      } finally {
+        modal.removeEventListener('close', cancel)
+        for (const button of buttons) button.disabled = false
+        if (label.textContent === 'Loading…') label.textContent = description
+      }
     }
     card.append(b)
     {
@@ -1776,6 +1802,11 @@ $('#animals').onclick = () => {
         if (id === 'Camera') {
           const list = await Promise.all(SAMPLES.map(async (url) => readImage(await urlBlob(url))))
           download(await pack(list), 'zip', id)
+        } else if (url) {
+          const a = document.createElement('a')
+          a.href = url
+          a.download = id + '.zip'
+          a.click()
         } else download(exampleZip(id), 'zip', id)
       }
       card.append(get)

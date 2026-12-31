@@ -18,7 +18,12 @@ const bundle = async (name, define = {}) =>
   ).outputFiles[0].text
 const worker = await bundle('worker')
 const neural = await bundle('neural')
-const payload = process.env.LITE ? '' : packAI()
+// The web build is independent of the single-file downloads and any
+// locally installed model weights. Only the startup example is embedded.
+const web = process.argv.includes('--web')
+const output = web ? 'dist/web' : 'dist'
+mkdirSync(web ? output + '/examples' : output, { recursive: true })
+const payload = web || process.env.LITE ? '' : packAI()
 const samples = ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom'].map((name) =>
   data('samples/' + name + '.png', 'image/png')
 )
@@ -41,7 +46,9 @@ const classic = read('original/Image-to-3D.html', 'utf8')
   });
 `
   )
-const { scripts, examples } = library()
+const { scripts, examples } = library(
+  web ? (url, bytes) => writeFileSync(output + '/' + url, bytes) : null
+)
 const lights = ['studio_small_08', 'kloppenheim_06', 'qwantani_dusk_2']
   .map(
     (id) =>
@@ -72,7 +79,6 @@ const css = read('src/style.css', 'utf8')
       'font/woff2'
     )
   )
-mkdirSync('dist', { recursive: true })
 const notices =
   ['three', 'fflate', 'lucide', '@fontsource-variable/inter', '@fontsource/ibm-plex-mono']
     .map((name) => name + '\n' + read('node_modules/' + name + '/LICENSE', 'utf8'))
@@ -92,10 +98,15 @@ const html = read('src/index.html', 'utf8')
   .replace('<!--ARCHIVES-->', () => scripts + lights)
   .replace('/*CSS*/', () => css)
   .replace('/*APP*/', () => app.replaceAll(/<\/script/gi, '<\\/script'))
-writeFileSync('dist/lite.html', html)
-writeFileSync('dist/index.html', payload ? html.replace('<script>', () => payload + '<script>') : html)
+if (!web) writeFileSync('dist/lite.html', html)
+writeFileSync(
+  output + '/index.html',
+  payload ? html.replace('<script>', () => payload + '<script>') : html
+)
 console.log(
-  payload
-    ? 'Full offline depth and compact editions built.'
-    : 'Compact edition built. Run npm run model for an offline AI build.'
+  web
+    ? 'Static site built in dist/web.'
+    : payload
+      ? 'Full offline depth and compact editions built.'
+      : 'Compact edition built. Run npm run model for an offline AI build.'
 )

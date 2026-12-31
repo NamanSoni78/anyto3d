@@ -18,6 +18,12 @@ npm run build
 
 Open **dist/index.html** or run `python3 Start-anyto3d.py`. To build the Lite edition without the optional neural networks, skip `npm run model`. The generated pages and model weights are excluded from Git. Run `npm test` to check the reconstruction pipeline.
 
+## Deploy to Vercel
+
+Import the repository with the repository root as the project directory. The checked-in `vercel.json` runs `npm run build:web` and serves `dist/web/index.html` at `/`. This is a static HTML deployment. It uses the Lite feature set, embeds the startup tiger and serves the other ZIP examples on demand. User uploads and reconstruction stay in the browser.
+
+To preview locally, run `npm ci`, `npm run build:web` and `python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web`. Visit http://127.0.0.1:8000/. For a single-file offline copy or the optional neural tools, follow the GitHub build steps above.
+
 ## Open the studio from a prebuilt package
 
 1. Unzip the project first. Open **dist/index.html** in a recent desktop browser with WebGL 2 and hardware acceleration. The separate **anyto3d.html** download is the same file.
