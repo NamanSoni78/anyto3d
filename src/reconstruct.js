@@ -9,8 +9,8 @@ import { vessel } from './vessel.js'
 import { landmarks, muzzleHeight } from './muzzle.js'
 import { eyes, fitEyes } from './eyes.js'
 import { sculpted, sculpture, spans } from './sections.js'
-import { detectWheels, wheelField } from './wheels.js'
-import { inferRecess } from './relief.js'
+import { detectWheels, wheelField, bodyPanel } from './wheels.js'
+import { inferRecess, gradientRecess } from './relief.js'
 import { alignIntervals, ellipseFit, cleanField } from './registration.js'
 import { estimateAnimal } from './quadruped.js'
 import { guideSize, anatomyField, fitAnatomy } from './anatomy.js'
@@ -254,6 +254,8 @@ export function reconstruct(
     inspect = null,
     shading = false,
     neural = null,
+    gradient = false,
+    reverse = false,
     strength = 1,
     wall = 0.055,
   } = {},
@@ -288,7 +290,7 @@ export function reconstruct(
   const scale = n.map((v, i) => size[i] / v)
   progress(12, 'Aligning silhouettes')
   const planes = photos.map((_, i) => plane(photos, boxes, n, i))
-  const useDepth = shape === 'auto' && planes.some((p) => p.surface)
+  const useDepth = (shape === 'auto' || shape === 'vehicle') && planes.some((p) => p.surface)
   // Two measured surfaces can coincide on thin leaves, feathers, straps
   // and open scans. Give a confirmed thin span at least one sample across
   // its width. Leave thick, closed regions at the original sub-voxel depth.
@@ -327,12 +329,19 @@ export function reconstruct(
   const insets = building ? facadeInsets(photos, boxes, planes, n) : null
   const round = !guide && (shape === 'organic' || shape === 'wildlife') ? organic(pairs, n) : null
   const body = guide ? fitAnatomy(anatomyField(guide, n), n, planes, guide.estimated) : null
-  const attached = adaptive && !flat ? attachedProfile(pairs, n) : null
+  const wheels =
+    (shape === 'auto' || shape === 'vehicle') && !useDepth
+      ? detectWheels(pairs, photos, boxes, n, shape === 'vehicle')
+      : null
+  const vehicle = !!wheels || (shape === 'vehicle' && !useDepth)
+  const attached = adaptive && !flat && !wheels ? attachedProfile(pairs, n) : null
   if (attached) connectStrands(pairs, planes, n)
   const rules =
-    body || round || useDepth || attached ? [] : profiles(n, pairs, photos, boxes, shape, planes)
-  const wheels = shape === 'auto' && !useDepth ? detectWheels(pairs, photos, boxes, n) : null
+    body || round || useDepth || attached || vehicle
+      ? []
+      : profiles(n, pairs, photos, boxes, shape, planes)
   const shell = shape === 'vessel' ? vessel(pairs, n, wall) : null
+  const panel = vehicle ? bodyPanel(pairs, n) : null
   const tires = wheels ? wheelField(wheels, n) : null
   const axial = rules.find((r) => r.slices.filter(Boolean).length > r.slices.length * 0.87)
   const curved =
@@ -369,6 +378,7 @@ export function reconstruct(
           zy = z + y * nz,
           xz = x + z * nx
         let d = Math.min(pairs[0].data[xy], pairs[1].data[zy], pairs[2].data[xz])
+        if (panel && d > 0) d = panel(x, y, z, d)
         if (wings) d = wings(x, y, z)
         if (body) d = body[x + nx * (y + ny * z)]
         if (d > 0 && round) d = Math.min(d, round(xy, zy, xz))
@@ -423,7 +433,19 @@ export function reconstruct(
     if (lost)
       return reconstruct(
         photos,
-        { resolution, shape: 'hard', ratio, slack, inspect, shading, neural, strength, wall },
+        {
+          resolution,
+          shape: 'hard',
+          ratio,
+          slack,
+          inspect,
+          shading,
+          neural,
+          gradient,
+          reverse,
+          strength,
+          wall,
+        },
         progress
       )
   }
@@ -438,21 +460,35 @@ export function reconstruct(
       planes[i].inset = stroke
     }
   }
-  if (neural && !useDepth && strength > 0) {
-    progress(37, 'Combining local depth estimates')
+  let gradientViews = 0
+  if ((gradient || neural) && !useDepth && strength > 0) {
+    progress(37, gradient ? 'Fitting six relative depth maps' : 'Combining local depth estimates')
     // An ellipse confirmed from an end view is stronger evidence of
     // curvature than a depth gradient estimated from shading.
-    const confidence = axial || shell ? 0.12 : curved ? 0.54 : body || round ? 0.42 : frame ? 0.86 : 1
+    const confidence = vehicle
+      ? 0.26
+      : axial || shell
+        ? 0.12
+        : curved
+          ? 0.54
+          : body || round
+            ? 0.42
+            : frame
+              ? 0.86
+              : 1
+    const fitted = gradient
+      ? photos.map((photo, i) =>
+          gradientRecess(photo, boxes[i], i, planes[i], pairs[i >> 1], n, strength, reverse)
+        )
+      : []
+    // Require a majority. A strong opposite pair and a single borderline map can distort elongated objects.
+    const accepted = fitted.filter(Boolean).length
+    if (accepted >= 4) gradientViews = accepted
     for (let i = 0; i < 6; i++) {
-      const predicted = inferRecess(
-        neural[i],
-        boxes[i],
-        i,
-        planes[i],
-        pairs[i >> 1],
-        n,
-        strength * confidence
-      )
+      if (gradient && (!gradientViews || !fitted[i])) continue
+      const predicted = gradient
+        ? fitted[i]
+        : inferRecess(neural[i], boxes[i], i, planes[i], pairs[i >> 1], n, strength * confidence)
       const painted = planes[i].inset
       planes[i].inset = painted ? painted.map((d, j) => Math.max(d, predicted[j])) : predicted
     }
@@ -537,7 +573,11 @@ export function reconstruct(
     smooth(
       position,
       index,
-      shape === 'hard' || building ? 2 : wings || body || round || useDepth || carving || shell ? 10 : 5
+      shape === 'hard' || building
+        ? 2
+        : wings || body || round || useDepth || carving || shell || vehicle || gradientViews
+          ? 10
+          : 5
     )
   for (let i = 0; i < position.length; i++)
     position[i] = (position[i] - (n[i % 3] + 1) * 0.5) * scale[i % 3]
@@ -553,6 +593,8 @@ export function reconstruct(
     depth: pairs.map((p) => p.depth),
     guide,
     wheels,
+    vehicle,
+    gradientViews,
     curved: curved || !!wings,
     winged: !!wings,
     building,

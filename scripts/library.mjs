@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate'
 import { PNG } from 'pngjs'
 const catalogue = [
   ['Tiger', 'Bengal tiger', '6 views + anatomy guide'],
+  ['Supercar', 'Red supercar', '6 renders + 6 gradients'],
   ['FieldGlass', 'Field binoculars', '6 views · Poly Haven'],
   ['Rat', 'Street rat', '6 views · Poly Haven'],
   ['Boots', 'Wellington boots', '6 views · Poly Haven'],

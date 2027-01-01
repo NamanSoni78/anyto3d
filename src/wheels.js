@@ -9,7 +9,7 @@ function row(p, y) {
     if (p.data[x + y * p.w] <= 0) continue
     const a = x
     while (x < p.w && p.data[x + y * p.w] > 0) x++
-    if (x - a >= p.w * 0.045) runs.push({ center: (x + a - 1) * 0.5, r: (x - a) * 0.5 })
+    if (x - a >= Math.max(2, p.w * 0.027)) runs.push({ center: (x + a - 1) * 0.5, r: (x - a) * 0.5 })
   }
   return runs
 }
@@ -18,11 +18,11 @@ function color(p, b, x, y) {
   const k = Math.floor(x * b.w + b.x) + p.w * Math.floor((1 - y) * b.h + b.y)
   return !p.mask[k] ? -1 : (p.rgba[k * 4] + p.rgba[k * 4 + 1] + p.rgba[k * 4 + 2]) / 3
 }
-function ring(p, b, x, y, r, w, h, reverse) {
+function ring(p, b, x, y, r, w, h, reverse, contrast = 46) {
   // Check for an inside edge around most of the circumference. A single
   // isolated line should not be enough to trigger a 3D part.
   let best = 0
-  for (let m = 0; m < 8; m++) {
+  for (let m = 0; m < 7; m++) {
     let hits = 0,
       valid = 0
     const radius = 0.43 + m * 0.055
@@ -39,35 +39,81 @@ function ring(p, b, x, y, r, w, h, reverse) {
         outside = sample(radius + 0.085)
       if (Math.min(at, outside) < 0) continue
       valid++
-      if (Math.abs(at - outside) > 46) hits++
+      if (Math.abs(at - outside) > contrast) hits++
     }
     if (valid > 29) best = Math.max(best, hits / 32)
   }
   return best
 }
-export function detectWheels(pairs, photos, boxes, [nx, ny, nz]) {
-  if (nx < ny * 1.26 || nx > ny * 4.3 || nz < ny * 0.42 || nz > ny * 1.56) return null
-  // Derive a radius from chord length versus distance from the ground.
-  const series = []
-  for (let y = Math.max(1, Math.round(ny * 0.065)); y <= ny * 0.135; y++) {
+// Orient the measurements along the wheelbase. Keep the mesh, photo
+// assignments and painted edits in the original world coordinates.
+export function detectWheels(pairs, photos, boxes, n, manual = false) {
+  const swap = n[2] > n[0]
+  if (!swap) return fitWheels(pairs, photos, boxes, n, manual, false)
+  const [nx, ny, nz] = n
+  if (nz < ny * 1.25 || nx > ny * 1.95) return null
+  const reorder = (a) => [a[2], a[3], a[1], a[0]]
+  const data = new Float32Array(nx * nz)
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) data[z + nz * x] = pairs[2].data[x + nx * z]
+  return fitWheels(
+    [pairs[1], pairs[0], { data }],
+    reorder(photos),
+    reorder(boxes),
+    [nz, ny, nx],
+    manual,
+    true
+  )
+}
+function median(values) {
+  values.sort((a, b) => a - b)
+  return values[values.length >> 1]
+}
+function fitWheels(pairs, photos, boxes, [nx, ny, nz], manual, swap) {
+  if (nx < ny * 1.25 || nx > ny * 5.4 || nz < ny * 0.42 || nz > ny * 1.95 || nx < nz * 1.25) return null
+  // Low-clearance vehicles often show two separate contact patches
+  // for just a few scan lines. Group them before the chassis merges in.
+  const groups = [[], [], [], []]
+  for (let y = Math.max(1, Math.floor(ny * 0.027)); y <= ny * 0.145; y++) {
     const faces = row(pairs[0], y),
       ends = row(pairs[1], y)
-    if (faces.length !== 2 || ends.length !== 2) continue
-    if (faces[1].center - faces[0].center < nx * 0.34 || ends[1].center - ends[0].center < nz * 0.48)
+    if (faces.length < 2 || faces.length > 3 || ends.length !== 2) continue
+    if (faces.at(-1).center - faces[0].center < nx * 0.34 || ends[1].center - ends[0].center < nz * 0.48)
       continue
-    series.push({ y, faces, ends })
+    groups[faces.length].push({ y, faces, ends })
   }
-  if (series.length < Math.max(2, 0.045 * ny)) return null
+  const series = groups[3].length > groups[2].length ? groups[3] : groups[2]
+  if (series.length < Math.max(2, Math.floor(ny * 0.024))) return null
   const wheels = []
-  for (let j = 0; j < 2; j++) {
-    const cx = mean(series.map((e) => e.faces[j].center))
-    const r = mean(series.map((e) => (e.faces[j].r ** 2 + (e.y + 0.5) ** 2) / (2 * (e.y + 0.5))))
-    if (r < ny * 0.1 || r > ny * 0.41 || Math.min(cx, nx - cx) < r * 0.92) return null
-    const matches = photos.slice(0, 2).map((p, f) => ring(p, boxes[f], cx, r - 0.5, r, nx, ny, !!f))
-    if (Math.max(...matches) < 0.6 || Math.min(...matches) < 0.31) return null
+  for (let j = 0; j < series[0].faces.length; j++) {
+    const cx = median(series.map((e) => e.faces[j].center))
+    if (series.some((e) => Math.abs(e.faces[j].center - cx) > Math.max(1.75, 0.018 * nx))) return null
+    const upper = series.filter((e) => e.y >= Math.round(ny * 0.065) && e.y <= ny * 0.135)
+    const stable = upper.length >= Math.max(2, 0.04 * ny)
+    const estimate = median(
+      (stable ? upper : series).map((e) => (e.faces[j].r ** 2 + (e.y + 0.5) ** 2) / (2 * (e.y + 0.5)))
+    )
+    if (estimate < ny * 0.085 || estimate > ny * 0.44) return null
+    // Refine radius against the two photographed rims. A penalty for
+    // departing from the ground estimate prevents fitting a fender.
+    let best = -Infinity,
+      r = estimate
+    for (let k = -4; k <= 4; k++) {
+      if (manual && Math.abs(k) > 1) continue
+      const trial = estimate * (1 + 0.04 * k)
+      const matches = photos
+        .slice(0, 2)
+        .map((p, f) => ring(p, boxes[f], cx, trial - 0.5, trial, nx, ny, !!f, manual ? 15 : 32))
+      const score = mean(matches) - Math.abs(k) * (stable ? 0.095 : 0.032)
+      if (!manual && (Math.max(...matches) < 0.59 || Math.min(...matches) < 0.31)) continue
+      if (score > best) {
+        best = score
+        r = trial
+      }
+    }
+    if (!Number.isFinite(best) || Math.min(cx + 0.5, nx - 0.5 - cx) < 0.9 * r) return null
+    if (j && (Math.abs(wheels[0].r / r - 1) > 0.24 || cx - wheels[j - 1].cx < 1.86 * r)) return null
     wheels.push({ cx, r })
   }
-  if (Math.abs(wheels[0].r / wheels[1].r - 1) > 0.21) return null
   const thickness = mean(series.map((e) => (e.ends[0].r + e.ends[1].r) * 0.5))
   const track = mean(series.map((e) => (e.ends[1].center - e.ends[0].center) * 0.5))
   const radius = mean(wheels.map((w) => w.r))
@@ -105,14 +151,14 @@ export function detectWheels(pairs, photos, boxes, [nx, ny, nz]) {
           radius,
           nz,
           ny,
-          direction > 0
+          direction > 0 !== swap
         )
         if (score < 0.67 || score <= best) continue
         best = score
         spare = { direction, cy, cz, r: radius }
       }
   }
-  return { wheels, thickness, track, radius, spare }
+  return { wheels, thickness, track, radius, spare, swap }
 }
 
 function smoothMax(a, b, r) {
@@ -120,9 +166,13 @@ function smoothMax(a, b, r) {
   return Math.max(a, b) + (k * k) / (4 * r)
 }
 export function wheelField(plan, [nx, ny, nz]) {
+  if (plan.swap) {
+    const rotated = wheelField({ ...plan, swap: false }, [nz, ny, nx])
+    return (x, y, z, d) => rotated(z, y, x, d)
+  }
   const { track, thickness, radius, spare, wheels } = plan
   const mid = (nz - 1) * 0.5
-  const half = Math.min(radius * 0.47, thickness * 1.15)
+  const half = Math.min(radius * 0.49, thickness * 1.1, nz / 2 - track)
   const bevel = Math.max(0.6, half * 0.24)
   const axle = Math.max(1.1, radius * 0.15)
   return function (x, y, z, base) {
@@ -137,19 +187,79 @@ export function wheelField(plan, [nx, ny, nz]) {
         else base = Math.min(base, Math.max(gap, side, depth - half * 1.7))
       }
     }
-    if (y > radius * 2.27 || x < wheels[0].cx - radius * 1.15 || x > wheels[1].cx + radius * 1.15)
+    if (y > radius * 2.27 || x < wheels[0].cx - radius * 1.15 || x > wheels.at(-1).cx + radius * 1.15)
       return base
-    const dx = Math.min(Math.abs(x - wheels[0].cx), Math.abs(x - wheels[1].cx))
+    let dx = Infinity
+    for (const wheel of wheels) dx = Math.min(dx, Math.abs(x - wheel.cx))
     if (dx > radius * 1.13) return base
     const d = Math.sqrt(dx * dx + (y - radius + 0.5) ** 2)
     const wheelWell = Math.min(radius * 1.095 - d, lateral - track + half * 1.28)
     const rim = Math.max(0, 1 - Math.abs(d / radius - 0.52) * 23) * 0.055 * radius
     const hub = Math.max(0, 1 - d / (radius * 0.37)) * 0.055 * radius
-    const normal = Math.abs(lateral - track) - half - rim - hub + bevel
+    const recess =
+      clamp((0.55 * radius - d) / (0.15 * radius), 0, 1) * Math.min(0.33 * half, 0.105 * radius)
+    const normal = Math.abs(lateral - track) - half - rim - hub + bevel + recess
     const rad = d - radius + bevel
     const rounded =
       bevel - Math.min(Math.max(normal, rad), 0) - Math.hypot(Math.max(normal, 0), Math.max(rad, 0))
     const axleD = Math.min(axle - d, track - lateral)
     return Math.max(rounded, smoothMax(axleD, Math.min(base, -wheelWell), axle * 0.65))
   }
+}
+
+// Compute independent distances to the roof, ends and flanks. Combining
+// the two elevation distance fields directly would also bevel flat roofs.
+export function bodyPanel(pairs, n) {
+  const [nx, ny, nz] = n
+  const roof = new Int32Array(nx),
+    left = new Int32Array(ny).fill(nx),
+    right = new Int32Array(ny)
+  const near = new Int32Array(ny).fill(nz),
+    far = new Int32Array(ny)
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++)
+      if (pairs[0].data[x + nx * y] > 0) {
+        roof[x] = y
+        left[y] = Math.min(x, left[y])
+        right[y] = x
+      }
+    for (let z = 0; z < nz; z++)
+      if (pairs[1].data[z + nz * y] > 0) {
+        near[y] = Math.min(z, near[y])
+        far[y] = z
+      }
+  }
+  return (x, y, z, d) => {
+    const across = Math.min(z - near[y], far[y] - z) + 0.5
+    const along = Math.min(x - left[y], right[y] - x) + 0.5
+    const top = roof[x] - y + 0.5
+    const radius = ny * (y > ny * 0.5 ? 0.125 : 0.063)
+    const corner = (a, b, r) => r - Math.hypot(Math.max(0, r - a), Math.max(0, r - b))
+    // Crown the top at each station along the car, including the bonnet.
+    if (across < radius && top < radius) d = Math.min(d, corner(across, top, radius))
+    if (across < radius && along < radius) d = Math.min(d, corner(across, along, radius))
+    return d
+  }
+}
+
+// Keep tire rubber matte. Reduce roughness on smooth upper side panels
+// where the source shows tinted glass, and give the rims more reflection.
+export function vehicleFinish(mesh) {
+  const { position, n, size, wheels } = mesh
+  const values = new Float32Array(position.length / 3)
+  const longitudinal = wheels?.swap ? 2 : 0,
+    lateral = 2 - longitudinal
+  for (let i = 0; i < values.length; i++) {
+    const x = (position[i * 3 + longitudinal] / size[longitudinal] + 0.5) * n[longitudinal] - 0.5
+    const y = (position[i * 3 + 1] / size[1] + 0.5) * n[1]
+    const z = Math.abs(position[i * 3 + lateral] / size[lateral]) * n[lateral]
+    values[i] = y < n[1] * 0.18 ? 230 : 146
+    if (y > n[1] * 0.58 && y < n[1] * 0.92 && z > n[lateral] * 0.33) values[i] = 95
+    if (!wheels || z < wheels.track - wheels.thickness * 1.25) continue
+    for (const w of wheels.wheels) {
+      const d = Math.hypot(x - w.cx, y - wheels.radius) / wheels.radius
+      if (d < 1.08) values[i] = d < 0.57 ? 106 : 255
+    }
+  }
+  return values
 }

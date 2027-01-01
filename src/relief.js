@@ -146,3 +146,54 @@ export function inferRecess(map, box, i, plane, pair, n, strength) {
   }
   return out
 }
+
+// Fit each relative map separately. Hull hits bound the true surface from
+// outside. Estimate the slope from cooperating rays, then carve only inward.
+export function gradientRecess(photo, box, i, plane, pair, n, strength, reverse) {
+  const { w, h, sdf } = plane,
+    [hi, lo] = pair.depth
+  const L = n[[2, 2, 0, 0, 1, 1][i]],
+    fromMax = [true, false, false, true, true, false][i]
+  const data = photo.gradient.map((v, k) => (photo.mask[k] && v ? (reverse ? 256 - v : v) : 0))
+  const map = { data, cols: photo.w, rows: photo.h, x0: 0, y0: 0, scale: 1 }
+  const values = regularize(resample(map, box, i, w, h), w, h, 2)
+  const dist = (k) => (fromMax ? L - 1 - hi[k] : lo[k])
+  const samples = []
+  let sx = 0,
+    sy = 0,
+    xx = 0,
+    xy = 0,
+    yy = 0
+  for (let k = 0; k < values.length; k++) {
+    if (!values[k] || hi[k] < 0 || sdf[k] < 2) continue
+    const x = 1 - values[k],
+      y = dist(k)
+    samples.push(x)
+    sx += x
+    sy += y
+    xx += x * x
+    xy += x * y
+    yy += y * y
+  }
+  const count = samples.length,
+    out = new Float32Array(w * h)
+  if (count < 32) return null
+  const variance = xx - (sx * sx) / count,
+    cov = xy - (sx * sy) / count
+  const corr = cov / Math.sqrt(Math.max(1e-8, variance * (yy - (sy * sy) / count)))
+  if (variance / count < 0.0003 || corr < 0.55) return null
+  samples.sort((a, b) => a - b)
+  const origin = samples[Math.floor(0.015 * count)]
+  const slope = clamp(cov / variance, 0, L * 1.25)
+  const trust = clamp((corr - 0.54) / 0.32, 0, 1)
+  const local = inferRecess(map, box, i, plane, pair, n, strength * 0.3 * trust)
+  for (let k = 0; k < out.length; k++) {
+    const span = hi[k] - lo[k] + 1
+    if (span < 5 || !values[k] || sdf[k] < 1) continue
+    const fade = clamp((sdf[k] - 1) / 3, 0, 1)
+    const delta = (1 - values[k] - origin) * slope - dist(k)
+    const inset = clamp((delta - 0.4) * strength * trust * fade * 1.3, 0, L * 0.09)
+    out[k] = Math.min(0.2, Math.max(local[k], inset / span))
+  }
+  return out
+}

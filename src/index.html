@@ -27,7 +27,7 @@
    <button data-format="png"><i data-i="Camera"></i><div>PNG <small>Transparent snapshot</small></div></button>
    <button data-format="maps" hidden><i data-i="Palette"></i><div>Texture ZIP <small>PNG maps + material settings</small></div></button>
    <button data-format="zip"><i data-i="FolderArchive"></i><div>Six-view ZIP <small>Six transparent PNGs</small></div></button>
-   <button data-format="depthzip" hidden><i data-i="FolderArchive"></i><div>Depth ZIP <small>Six images + calibrated depth</small></div></button>
+   <button data-format="depthzip" hidden><i data-i="FolderArchive"></i><div>Depth ZIP <small>Six images + depth maps</small></div></button>
    <label class="scale">Longest side in mm<input id="mm" type="number" value="100" min=".01" max="10000000" step="any"></label>
   </div>
 </header>
@@ -56,9 +56,9 @@
     <div class="tabs" id="detail"><button data-res="88">Draft</button><button class="active" data-res="160">Standard</button><button data-res="240">Fine</button><button data-res="320" title="320 cells and up to 4K textures. Uses more memory.">Ultra</button></div>
     <label for="shape">Shape</label>
     <div class="select"><i data-i="Shapes"></i><select id="shape">
-      <option value="auto">Auto detect</option><option value="wildlife">Wildlife · four legs</option><option value="organic">Animal · organic</option><option value="building">House or monument</option><option value="winged">Winged figure</option><option value="blocks">Voxel blocks</option><option value="sculpt">Sculpture · vertical</option><option value="vessel">Open bowl, jug or vase</option><option value="hard">Preserve edges</option><option value="y">Rounded · vertical axis</option><option value="x">Rounded · side axis</option><option value="z">Rounded · front axis</option>
+      <option value="auto">Auto detect</option><option value="vehicle">Vehicle · cars and trucks</option><option value="wildlife">Wildlife · four legs</option><option value="organic">Animal · organic</option><option value="building">House or monument</option><option value="winged">Winged figure</option><option value="blocks">Voxel blocks</option><option value="sculpt">Sculpture · vertical</option><option value="vessel">Open bowl, jug or vase</option><option value="hard">Preserve edges</option><option value="y">Rounded · vertical axis</option><option value="x">Rounded · side axis</option><option value="z">Rounded · front axis</option>
     </select><i data-i="ChevronDown"></i></div>
-    <label id="depthRow" hidden><i data-i="Sparkles"></i>AI surface detail<input id="withAI" type="checkbox" role="switch" aria-label="AI surface detail"></label>
+    <label id="depthRow" hidden><i data-i="Sparkles"></i><span id="detailSource">AI surface detail</span><input id="withAI" type="checkbox" role="switch" aria-label="AI surface detail"></label>
   </section>
   <section class="build">
     <button id="generate" class="primary"><i data-i="Box"></i>Generate model</button>

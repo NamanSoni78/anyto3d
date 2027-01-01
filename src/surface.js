@@ -2,7 +2,7 @@ import { extrude } from './sampling.js'
 
 // Texture gradients supply micro-relief only. Limit the response to strong
 // painted edges so a stripe, eye or logo doesn't become a deep groove.
-export function surfaceMaps(pixels, shadow, w, h, pad) {
+export function surfaceMaps(pixels, shadow, w, h, pad, material = null) {
   const len = w * h,
     normal = new Uint8ClampedArray(4 * len),
     orm = new Uint8ClampedArray(4 * len)
@@ -45,7 +45,7 @@ export function surfaceMaps(pixels, shadow, w, h, pad) {
     normal[i + 2] = 127.5 + inv
     normal[i + 3] = orm[i + 3] = 255
     orm[i] = shadow[k]
-    orm[i + 1] = Math.min(255, 224 + rough * 1.9)
+    orm[i + 1] = Math.min(255, (material ? material[k] : 224) + rough * 1.9)
     orm[i + 2] = 255
   }
   for (const a of [normal, orm]) {

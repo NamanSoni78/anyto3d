@@ -145,16 +145,18 @@ export function transform(p, mirror = false) {
   const { w, h } = p,
     rgba = new Uint8ClampedArray(p.rgba.length),
     mask = new Uint8Array(w * h),
+    gradient = p.gradient ? new Uint8Array(w * h) : undefined,
     surface = p.surface ? new Uint8Array(w * h) : undefined,
     depth = p.depth ? new Uint8Array(w * h) : undefined
   for (let i = 0; i < w * h; i++) {
     const j = mirror ? i + w - 1 - 2 * (i % w) : (i % w) * h + h - 1 - Math.floor(i / w)
     for (let c = 0; c < 4; c++) rgba[4 * j + c] = p.rgba[4 * i + c]
     mask[j] = p.mask[i]
+    if (gradient) gradient[j] = p.gradient[i]
     if (surface) surface[j] = p.surface[i]
     if (depth) depth[j] = p.depth[i]
   }
-  return { ...p, w: mirror ? w : h, h: mirror ? h : w, mask, rgba, depth, surface }
+  return { ...p, w: mirror ? w : h, h: mirror ? h : w, mask, rgba, depth, surface, gradient }
 }
 
 // Keep disconnected pieces, discarding only small islands relative to the main object.

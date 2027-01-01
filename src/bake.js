@@ -1,3 +1,4 @@
+import { vehicleFinish } from './wheels.js'
 import { planarNormals } from './charts.js'
 import { coverage as estimateCoverage } from './quality.js'
 import { registerSeams } from './seams.js'
@@ -94,6 +95,20 @@ export function projection(mesh, normals, photos, soft) {
       const side = size[0] >= size[2] ? (c[2] > 0.5 ? 0 : 1) : c[0] > 0.5 ? 3 : 2
       priority[side] += 0.012 * (1 - smooth(sum / 0.015))
     }
+    if (mesh.wheels) {
+      const plan = mesh.wheels
+      const along = plan.swap ? 2 : 0,
+        across = 2 - along
+      const flank = plan.swap ? (c[0] > 0.5 ? 3 : 2) : c[2] > 0.5 ? 0 : 1
+      const y = cells[1] + 0.5 - plan.radius
+      // Do not project the underbody or grille across a recessed wheel.
+      if (Math.abs(y) < plan.radius && Math.abs(cells[across] - (n[across] - 1) * 0.5) > plan.track) {
+        for (const wheel of plan.wheels) {
+          if (Math.hypot(cells[along] - wheel.cx, y) < plan.radius * 0.92)
+            priority[flank] += Math.abs(normals[j + across]) ** 2 * 4
+        }
+      }
+    }
     if (guide?.zones) {
       const [l, t, r, b, w] = guide.frame
       const x = l + c[0] * (r - l),
@@ -142,6 +157,8 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
   const { width: w, height: h, geometry: g } = layout
   const out = new Uint8ClampedArray(w * h * 4)
   const shadow = new Uint8Array(w * h)
+  const finish = mesh.vehicle ? vehicleFinish(mesh) : null
+  const material = finish ? new Uint8Array(w * h) : null
   const rgb = new Float64Array(3),
     projections = new Uint8Array(6)
   const { weights, coords } = values
@@ -201,6 +218,8 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
           b += weight * rgb[2] * gains[k][2]
           total += weight
         }
+        if (material)
+          material[x + w * y] = Math.round(finish[A] * alpha + finish[B] * beta + finish[C] * gamma)
         shadow[x + w * y] = Math.round(255 * (ao[A] * alpha + ao[B] * beta + ao[C] * gamma))
         const scale = 1 / Math.max(0.001, total)
         const id = 4 * (x + w * y)
@@ -210,7 +229,7 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
         out[id + 3] = 255
       }
   }
-  return { pixels: out, shadow }
+  return { pixels: out, shadow, material }
 }
 export function bakeSurface(mesh, photos, options, progress = () => {}) {
   const fine = options.resolution >= 200,
@@ -243,7 +262,7 @@ export function bakeSurface(mesh, photos, options, progress = () => {}) {
       : balanceViews(images, projections, directions.normals)
   if (options.refine !== false && medium)
     registerSeams(mesh, images, projections, directions.normals, gains)
-  const { pixels, shadow } = rasterize(
+  const { pixels, shadow, material } = rasterize(
     mesh,
     layout,
     projections,
@@ -261,5 +280,16 @@ export function bakeSurface(mesh, photos, options, progress = () => {}) {
     }
   }
   const support = estimateCoverage(mesh, projections.confidence, layout.unique)
-  return { geometry, support, width, height, pixels, shadow, gains, pad, chartCount: layout.count }
+  return {
+    geometry,
+    support,
+    width,
+    height,
+    pixels,
+    shadow,
+    material,
+    gains,
+    pad,
+    chartCount: layout.count,
+  }
 }

@@ -38,3 +38,19 @@ test('a depth set must contain each of the six matching filenames', async () => 
   delete files['Left.depth.png']
   await assert.rejects(unpack(archive()), /Left.depth.png/)
 })
+test('relative gradients stay separate from calibrated depth and cannot be mixed', async () => {
+  const files = {}
+  for (const [name] of views) {
+    files[name + '.png'] = new Uint8Array([1])
+    files[name + '.gradient.png'] = new Uint8Array([2])
+  }
+  const archive = () => new Blob([zipSync(files)])
+  for (const p of await unpack(archive())) {
+    assert.equal(p.gradientFile.name, p.name.replace('.png', '.gradient.png'))
+    assert.equal(p.surfaceFile, undefined)
+  }
+  delete files['Front.gradient.png']
+  await assert.rejects(unpack(archive()), /Front.gradient.png/)
+  files['Front.depth.png'] = new Uint8Array([3])
+  await assert.rejects(unpack(archive()), /either six gradient/)
+})

@@ -67,7 +67,7 @@ The studio flattens the second clothing layer onto the base and creates six edit
 
 ## Make an input pack
 
-**AI prompt** lets you copy or download [3D.md](3D.md). Give it to an AI with image generation, code and file tools. It asks what you want, generates the six corresponding views and packages them in a ZIP. For example, answer “a red city bicycle in a full side profile”. Inspect the resulting pictures for consistency. The studio also accepts a landscape contact sheet with Front, Back, Right in the first row and Left, Top, Bottom below.
+**AI prompt** lets you copy or download [3D.md](3D.md). Give it to an AI with image generation, code and file tools. It asks what you want, generates six views, makes a matching depth image from each reference and packages them in a ZIP. For example, answer “a red city bicycle in a full side profile”. Inspect the resulting pictures for consistency. The studio also accepts a landscape contact sheet with Front, Back, Right in the first row and Left, Top, Bottom below.
 
 For your own photos, keep the pose, framing, lighting and lens consistent. Step back and zoom in, keep every part in frame and use soft light. Transparent PNGs are ideal. A moving animal will rarely hold the exact same pose across six photographs. Use matched references or synchronized cameras. Do not try to position yourself beneath a live animal.
 
@@ -82,6 +82,16 @@ For your own photos, keep the pose, framing, lighting and lens consistent. Step 
 
 Choose **Upload ZIP** for one pack, or **Images** for six loose pictures. Clean named packs build immediately. Unnamed images can get suggested pairs based on mirrored outlines, proportions and shared edge colors. Symmetric objects and ambiguous markings can swap directions. Confirm the assignments and correct any swaps. Click a source card to rotate, flip, replace or repair its mask. Purple means excluded. The full build offers offline **AI cutout** on review and in the editor. Use **Guided cut**, **Erase** and **Restore** to correct difficult edges. Clear shadows, background inside holes and detached pixels.
 
+### Six views plus six maps
+
+Open **Examples → Red supercar** to try [a 12-image ZIP](samples/Supercar.zip). The synthetic example uses a single 3D source and simulated errors in its relative depths. **Upload ZIP** accepts these layouts.
+
+- Six color images alone work as before.
+- For independent estimates add `Front.gradient.png` and the five other matching names. Each is grayscale, 0 outside, 1–255 on the subject, white nearest. Match the original canvas and pose. A foreground overlap below 85% fails validation.
+- For measured first-hit depths use six `.depth.png` files instead. Follow [3D.md](3D.md) for the scale. Use Auto for calibrated fusion.
+
+**Gradient depth** starts on for relative packs. The importer fits each map to the initial volume independently. It ignores weakly correlated maps and requires four supported views spanning at least two axes. Relief is inward only, limited by local thickness and faded near edges. The switch reports accepted views. Disable it and rebuild to compare. Advanced settings let you adjust depth strength or flip polarity for dark-near inputs while keeping 0 as background. **Depth ZIP** preserves the source maps. Save the project to retain settings too. Estimated maps can miss recesses or turn reflections into dents. They cannot establish unseen geometry.
+
 ## Choose the right reconstruction
 
 | Shape or control | Best use |
@@ -91,6 +101,7 @@ Choose **Upload ZIP** for one pack, or **Images** for six loose pictures. Clean 
 | Animal · organic | Other poses, rounded animals and irregular forms. |
 | House or monument | Keeps walls straight, preserves through-arches and recesses large dark rectangular patches. Inspect the result in Solid. Dark paint may be mistaken for a window. Exteriors only. |
 | Winged figure | Estimates a central body and two raised wings from the side and plan views. Works best with an upright, centered figure, a gap beside the head, and a narrower lower body. Surface contrast supplies shallow sculptural relief. |
+| Vehicle · cars and trucks | Fits two or three axles, wheel wells, body panels and different finishes for paint and tires. Try this for dark rims. Show the entire side against clear ground. |
 | Voxel blocks | Reconstructs a 32, 64 or 96 cell grid with square corners, merged faces and unblended textures. Choose 32 for standard block characters. No automatic fur or depth prediction in this mode. |
 | Sculpture · vertical | Statues and shapes with an upright curved center and distinct side details. |
 | Open bowl, jug or vase | Infers a hollow, upright chamber. Set wall thickness under Advanced settings. Use an ordinary rounded profile for a closed jar. |
@@ -129,3 +140,19 @@ Use Node.js 22 or 24 and npm. Run `npm ci`, then `npm run build` or `npm start`.
 - For the 3.2 gallery, run `node tests/wildlife.mjs WildTiger Jug VideoCam Croissant Villa Shell Watering Zebra Cake` then `node scripts/showcase.mjs WildTiger Jug VideoCam Croissant Villa Shell Watering Zebra Cake` and `node scripts/gallery.mjs --realism`. The optional OpenJug case uses the same input as Jug with the hollow preset.
 
 - For the 3.3 gallery, run `node tests/wildlife.mjs Tiger WildTiger Villa FieldGlass Rat Boots Plant Whale Lamp Radio` after building. Then run `node scripts/showcase.mjs Tiger WildTiger Villa FieldGlass Rat Boots Plant Whale Lamp Radio` and `node scripts/gallery.mjs --any`.
+
+### Red supercar depth experiment
+
+Run `node tests/benchmark-car.mjs` for a Fine grid or append a resolution such as `160`. The benchmark samples the original 690 × 183 × 308 synthetic volume at reconstructed cell centers. It measures occupied volume intersection over union before mesh extraction. This measures shape only. A close silhouette can hide a large volume error.
+
+| Input | Fine volume IoU | Accepted relative maps |
+| --- | ---: | ---: |
+| Six colors | 90.44% | — |
+| Six colors + simulated gradients at 50% strength | 93.26% | 6 |
+| Six colors + simulated gradients at 100% | 93.60% | 6 |
+| Six colors + simulated gradients at 150% | 92.62% | 6 |
+| Six colors + simulated gradients at 200% | 92.37% | 6 |
+| Six colors + independent AI maps | 90.44% | 0 |
+| Six colors + calibrated depth | 98.79% | — |
+
+The simulated gradients start from known first hits, rescale each view independently, vary gamma by camera and add noise. The separate AI run used Depth Anything V2 Small on each color view at 518 pixels. The guard skipped this set because too few maps agreed with the hull. The results describe one synthetic car. They do not establish how reliably an image editor can predict depth from real photos.

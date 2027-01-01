@@ -20,7 +20,14 @@ onmessage = ({ data: { photos, options } }) => {
       texture = out.transferToImageBitmap()
       if (options.maps !== false) {
         progress(96, 'Building normal and roughness maps')
-        const maps = surfaceMaps(baked.pixels, baked.shadow, baked.width, baked.height, baked.pad)
+        const maps = surfaceMaps(
+          baked.pixels,
+          baked.shadow,
+          baked.width,
+          baked.height,
+          baked.pad,
+          baked.material
+        )
         const send = (pixels) => {
           out.getContext('2d').putImageData(new ImageData(pixels, baked.width), 0, 0)
           return out.transferToImageBitmap()
@@ -54,13 +61,19 @@ onmessage = ({ data: { photos, options } }) => {
         normal,
         orm,
         support: baked?.support,
-        method: mesh.repeated
-          ? 'Parallel rounded sections'
-          : mesh.attached
-            ? 'Round body and attachments'
-            : mesh.rounded
-              ? 'Adaptive corner rounding'
-              : null,
+        vehicle: mesh.vehicle,
+        gradientViews: mesh.gradientViews,
+        method: mesh.wheels
+          ? mesh.wheels.wheels.length + ' axles · rounded tires and wheel wells'
+          : mesh.vehicle
+            ? 'Vehicle panels · no reliable axle fit'
+            : mesh.repeated
+              ? 'Parallel rounded sections'
+              : mesh.attached
+                ? 'Round body and attachments'
+                : mesh.rounded
+                  ? 'Adaptive corner rounding'
+                  : null,
         gains: baked?.gains,
         baked: !!baked,
         size,

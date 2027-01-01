@@ -16,14 +16,19 @@ for (const animal of ['Fox', 'Elephant'])
       return p
     })
     const scores = []
-    for (const preset of ['auto', 'organic', 'depth']) {
-      if (preset === 'depth')
+    for (const preset of ['auto', 'organic', 'gradient', 'depth']) {
+      if (preset === 'depth' || preset === 'gradient')
         base.forEach((p, i) => {
           const rgba = PNG.sync.read(Buffer.from(files[views[i][0] + '.depth.png'])).data
-          p.surface = p.mask.map((_, k) => rgba[4 * k])
+          if (preset === 'depth') p.surface = p.mask.map((_, k) => rgba[4 * k])
+          else
+            p.gradient = p.mask.map((_, k) =>
+              rgba[4 * k] ? Math.round(15 + 220 * (rgba[4 * k] / 255) ** 1.15) : 0
+            )
         })
       reconstruct(base, {
         resolution: 128,
+        gradient: preset === 'gradient',
         shape: preset === 'organic' ? preset : 'auto',
         inspect(field, n, w, stride) {
           const [nx, ny, nz] = n
@@ -49,5 +54,6 @@ for (const animal of ['Fox', 'Elephant'])
     assert.ok(scores[0] >= (animal === 'Fox' ? 0.84 : 0.78))
     assert.ok(scores[1] >= (animal === 'Fox' ? 0.85 : 0.83))
     assert.ok(scores[1] > scores[0])
-    assert.ok(scores[2] > 0.9 && scores[2] > scores[0])
+    assert.ok(scores[2] > scores[0] + 0.015)
+    assert.ok(scores[3] > 0.9 && scores[3] > scores[0])
   })
