@@ -1,5 +1,5 @@
 import { library } from './library.mjs'
-import { packAI } from './pack-ai.mjs'
+import { packAI, webAI } from './pack-ai.mjs'
 import { build } from 'esbuild'
 import { readFileSync as read, writeFileSync, mkdirSync } from 'node:fs'
 const data = (file, mime) => 'data:' + mime + ';base64,' + read(file).toString('base64')
@@ -18,8 +18,7 @@ const bundle = async (name, define = {}) =>
   ).outputFiles[0].text
 const worker = await bundle('worker')
 const neural = await bundle('neural')
-// The web build is independent of the single-file downloads and any
-// locally installed model weights. Only the startup example is embedded.
+// Web workers fetch local assets on demand. Offline builds embed them.
 const web = process.argv.includes('--web')
 const output = web ? 'dist/web' : 'dist'
 mkdirSync(web ? output + '/examples' : output, { recursive: true })
@@ -60,6 +59,7 @@ const lights = ['studio_small_08', 'kloppenheim_06', 'qwantani_dusk_2']
   )
   .join('')
 const app = await bundle('app', {
+  WEB_AI: JSON.stringify(web ? webAI(output) : null),
   EXAMPLES: JSON.stringify(examples),
   CLASSIC: JSON.stringify(classic),
   WORKER: JSON.stringify(worker),

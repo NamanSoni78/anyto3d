@@ -4,3 +4,5 @@ test-output/
 .DS_Store
 
 models/*.onnx
+!models/depth-small.onnx
+!models/u2netp.onnx

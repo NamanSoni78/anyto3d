@@ -1,19 +1,36 @@
 import { estimateViews } from './estimate.js'
 import { isolateViews } from './isolate.js'
 import { unzipSync } from 'fflate'
-self.onmessage = async ({ data: { photos, pack, side, cut } }) => {
+async function loadAsset(asset, base) {
+  const response = await fetch(new URL(asset.path, base), { cache: 'force-cache' })
+  if (!response.ok) throw Error('Could not download AI files. Check your connection and retry.')
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.length !== asset.size) throw Error('Incomplete AI download. Reload and retry.')
+  return bytes
+}
+self.onmessage = async ({ data: { photos, pack, side, cut, assets, base } }) => {
   try {
     const name = cut ? 'isolate.onnx' : 'network.onnx'
-    const files = unzipSync(pack, { filter: (e) => e.name === name || e.name === 'runtime.wasm' })
+    let model, wasm
+    if (assets) {
+      ;[model, wasm] = await Promise.all([
+        loadAsset(cut ? assets.cut : assets.depth, base),
+        loadAsset(assets.runtime, base),
+      ])
+    } else {
+      const files = unzipSync(pack, { filter: (e) => e.name === name || e.name === 'runtime.wasm' })
+      model = files[name]
+      wasm = files['runtime.wasm']
+    }
     const progress = (i) => self.postMessage({ step: i + 1 })
     if (cut) {
-      const masks = await isolateViews(photos, files[name], files['runtime.wasm'], progress)
+      const masks = await isolateViews(photos, model, wasm, progress)
       self.postMessage(
         { masks },
         masks.map((x) => x.buffer)
       )
     } else {
-      const maps = await estimateViews(photos, files[name], files['runtime.wasm'], progress, side)
+      const maps = await estimateViews(photos, model, wasm, progress, side)
       self.postMessage(
         { maps },
         maps.map((x) => x.data.buffer)

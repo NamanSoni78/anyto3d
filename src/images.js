@@ -112,6 +112,7 @@ export async function readImage(blob, maxSide = 1600) {
     throw Error('Use an image at least 8 pixels on each side, up to 65 MP.')
   }
   const ctx = canvas(w, h).getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(img, 0, 0, w, h)
   img.close()
   const photo = { w, h, rgba: ctx.getImageData(0, 0, w, h).data, mode: 'auto', threshold: 38 }

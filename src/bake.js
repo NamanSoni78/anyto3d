@@ -5,7 +5,7 @@ import { balanceViews } from './color.js'
 import { chartLayout, makeNormals, diffuse } from './charts.js'
 import { alignFace } from './eyes.js'
 import { ambient } from './contact.js'
-import { photoPixels, sampleRGB, extrude } from './sampling.js'
+import { photoPixels, sampleRGB, detailSampler, extrude } from './sampling.js'
 
 const clamp = (x) => Math.max(0, Math.min(1, x))
 const smooth = (x) => {
@@ -137,7 +137,7 @@ export function projection(mesh, normals, photos, soft) {
   return { weights, coords, confidence }
 }
 
-function rasterize(mesh, layout, values, ao, images, gains) {
+function rasterize(mesh, layout, values, ao, images, gains, sample) {
   const { index } = mesh
   const { width: w, height: h, geometry: g } = layout
   const out = new Uint8ClampedArray(w * h * 4)
@@ -195,7 +195,7 @@ function rasterize(mesh, layout, values, ao, images, gains) {
           if (weight < 0.001) continue
           const sx = coords[a * 2] * alpha + coords[b0 * 2] * beta + coords[c * 2] * gamma
           const sy = coords[a * 2 + 1] * alpha + coords[b0 * 2 + 1] * beta + coords[c * 2 + 1] * gamma
-          sampleRGB(images[k], sx, sy, rgb)
+          sample(images[k], sx, sy, rgb)
           r += weight * rgb[0] * gains[k][0]
           g += weight * rgb[1] * gains[k][1]
           b += weight * rgb[2] * gains[k][2]
@@ -243,7 +243,15 @@ export function bakeSurface(mesh, photos, options, progress = () => {}) {
       : balanceViews(images, projections, directions.normals)
   if (options.refine !== false && medium)
     registerSeams(mesh, images, projections, directions.normals, gains)
-  const { pixels, shadow } = rasterize(mesh, layout, projections, ao, images, gains)
+  const { pixels, shadow } = rasterize(
+    mesh,
+    layout,
+    projections,
+    ao,
+    images,
+    gains,
+    high ? detailSampler() : sampleRGB
+  )
   progress(95, 'Filling texture margins')
   extrude(pixels, width, height, pad + 1)
   for (let i = 0; i < pixels.length; i += 4) {

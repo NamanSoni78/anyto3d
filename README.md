@@ -16,11 +16,11 @@ npm run model
 npm run build
 ```
 
-Open **dist/index.html** or run `python3 Start-anyto3d.py`. To build the Lite edition without the optional neural networks, skip `npm run model`. The generated pages and model weights are excluded from Git. Run `npm test` to check the reconstruction pipeline.
+Open **dist/index.html** or run `python3 Start-anyto3d.py`. The two pinned model files are included in Git. `npm run model` verifies their checksums. The build creates full and Lite editions. Run `npm test` to check the reconstruction pipeline.
 
 ## Deploy to Vercel
 
-Import the repository with the repository root as the project directory. The checked-in `vercel.json` runs `npm run build:web` and serves `dist/web/index.html` at `/`. This is a static HTML deployment. It uses the Lite feature set, embeds the startup tiger and serves the other ZIP examples on demand. User uploads and reconstruction stay in the browser.
+Import the repository with the repository root as the project directory. The checked-in `vercel.json` runs `npm run build:web` and serves `dist/web/index.html` at `/`. This is a static HTML deployment. It includes AI cutout and AI surface detail. Each tool downloads its model from this deployment on first use and shares the WebAssembly runtime. The startup tiger is embedded and the other example ZIPs load on demand. User uploads and reconstruction stay in the browser.
 
 To preview locally, run `npm ci`, `npm run build:web` and `python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/web`. Visit http://127.0.0.1:8000/. For a single-file offline copy or the optional neural tools, follow the GitHub build steps above.
 
@@ -99,7 +99,7 @@ Choose **Upload ZIP** for one pack, or **Images** for six loose pictures. Clean 
 | AI surface detail | Adds limited relief using Depth Anything V2 Small locally. Try it on shallow recesses. Compare with it off. Predicted depth is relative and can mistake shadows for geometry. |
 | Carve depth | Paint a recess as a fraction of the available thickness on a given view. Restore clears strokes. |
 
-**Draft**, **Standard** and **Fine** use 88, 160 and 240 cells on the longest axis. Start with Draft, inspect Solid, then use Fine for delivery. Under Advanced settings set known proportions, allow a two-cell alignment tolerance, adjust AI strength or select a short or shaggy coat. Turning off blending uses a simpler six-tile projection. Very thin spokes, chains and whiskers are especially sensitive to resolution. Fine with AI can use substantial memory and CPU.
+**Draft**, **Standard**, **Fine** and **Ultra** use 88, 160, 240 and 320 cells on the longest axis. Ultra supports 128-cell block builds. On blended meshes it enables up to 4096-pixel atlases with bounded bicubic filtering. Fine enables extra texture detail for uploads when the browser reports at least 8 GB device memory. AI depth uses a target of 336 pixels on Draft and Standard, 420 on Fine and 518 on Ultra. Larger grids and textures can require substantial memory. Try Fine or Standard if a build exceeds the device limits. Start with Draft, inspect Solid, then use Fine for delivery. Under Advanced settings set known proportions, allow a two-cell alignment tolerance, adjust AI strength or select a short or shaggy coat. Turning off blending uses a simpler six-tile projection. Very thin spokes, chains and whiskers are especially sensitive to resolution. Fine with AI can use substantial memory and CPU.
 
 ## Inspect and export
 

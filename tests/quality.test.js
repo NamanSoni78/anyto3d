@@ -6,7 +6,7 @@ import { views, cutout } from '../src/images.js'
 import { PNG } from 'pngjs'
 import { unzipSync } from 'fflate'
 import { readFileSync } from 'node:fs'
-import { photoPixels } from '../src/sampling.js'
+import { photoPixels, detailSampler } from '../src/sampling.js'
 import { planarNormals } from '../src/charts.js'
 function load(name) {
   const files = unzipSync(readFileSync('samples/' + name + '.zip'))
@@ -133,4 +133,24 @@ test('texture visibility uses surface area even if UV charts duplicate a vertex'
   assert.equal(data.poor, 0.2)
   assert.deepEqual(data.colors.slice(0, 3), data.colors.slice(-3))
   assert.notDeepEqual(data.colors.slice(0, 3), data.colors.slice(9, 12))
+})
+
+test('4K texture filter preserves flat edges and avoids ringing', () => {
+  const sample = detailSampler()
+  const data = new Uint8Array(8 * 8 * 4)
+  for (let i = 0; i < 64; i++) data.set([i % 8 < 4 ? 25 : 215, 90, 130, 255], 4 * i)
+  const photo = { w: 8, h: 8, data, x: 0, y: 0, dx: 1, dy: 1 }
+  const rgb = [0, 0, 0]
+  for (let i = 0; i <= 70; i++) {
+    const x = i / 10
+    sample(photo, x, 3.7, rgb)
+    assert.ok(rgb[0] >= 25 - 1e-10 && rgb[0] <= 215 + 1e-10)
+    assert.ok(Math.abs(rgb[1] - 90) < 1e-8)
+    if (x <= 3 || x >= 4) assert.equal(Math.round(rgb[0]), x <= 3 ? 25 : 215)
+  }
+})
+test('Ultra preserves the requested grid length beyond the old cap', () => {
+  const mesh = reconstruct(load('Rat'), { resolution: 320 })
+  assert.equal(Math.max(...mesh.n), 320)
+  assert.ok(mesh.index.length > 0)
 })

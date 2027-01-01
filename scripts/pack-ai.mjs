@@ -24,3 +24,20 @@ export function packAI() {
     '</script>'
   )
 }
+
+// Content-addressed assets let the two tools reuse the same cached runtime.
+export function webAI(output) {
+  const assets = {}
+  for (const [id, bytes] of Object.entries({
+    depth: weights(),
+    cut: weights('cut'),
+    runtime: read('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'),
+  })) {
+    if (!bytes) throw Error('Missing AI weights. Run npm run model.')
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const path = id + '-' + hash + '.bin'
+    writeFileSync(output + '/' + path, bytes)
+    assets[id] = { path, size: bytes.length }
+  }
+  return assets
+}

@@ -276,12 +276,12 @@ export function reconstruct(
   if (guide) ratio = ratio || guideSize(guide)
   const size = ratio ? ratio.map((v) => v / Math.max(...ratio)) : dimensions(boxes)
   const voxel = shape === 'blocks'
-  if (voxel) resolution = resolution >= 200 ? 96 : resolution >= 128 ? 64 : 32
+  if (voxel) resolution = resolution >= 320 ? 128 : resolution >= 200 ? 96 : resolution >= 128 ? 64 : 32
   const adaptive = shape === 'auto' && !photos.some((p) => p.surface)
   // Prevent extremely flat subjects from collapsing onto just a few
   // layers. Nonuniform spacing preserves the measured proportions.
   const flat = adaptive && Math.min(...size) < 0.09
-  const density = clamp(resolution, 32, 256)
+  const density = clamp(resolution, 32, 320)
   const n = size.map((v) =>
     Math.max(adaptive ? Math.min(24, Math.ceil(resolution * 0.2)) : 4, Math.round(v * density))
   )

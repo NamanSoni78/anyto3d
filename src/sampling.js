@@ -206,3 +206,30 @@ export function sampleRGB(photo, x, y, out) {
     e = s * t
   for (let c = 0; c < 3; c++) out[c] = l * p[a + c] + r * p[a + c + 4] + d * p[b + c] + e * p[b + c + 4]
 }
+
+// A bounded Catmull-Rom filter keeps lettering and fur sharp when enlarging
+// a photo into a high-density chart. Clamp each pass to prevent ringing.
+function cubic(p, i, stride, t) {
+  const a = p[i - stride],
+    b = p[i],
+    c = p[i + stride],
+    d = p[i + 2 * stride]
+  const value = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+  return Math.max(Math.min(b, c), Math.min(Math.max(b, c), value))
+}
+export function detailSampler() {
+  const rows = new Float64Array(4)
+  return (photo, x, y, out) => {
+    const { data, w, h } = photo
+    const u = x * photo.dx + photo.x,
+      v = y * photo.dy + photo.y
+    if (u < 1 || v < 1 || u >= w - 2 || v >= h - 2) return sampleRGB(photo, x, y, out)
+    const i = Math.floor(u),
+      j = Math.floor(v)
+    const base = 4 * (i + (j - 1) * w)
+    for (let c = 0; c < 3; c++) {
+      for (let r = 0; r < 4; r++) rows[r] = cubic(data, base + c + 4 * w * r, 4, u - i)
+      out[c] = cubic(rows, 1, 1, v - j)
+    }
+  }
+}

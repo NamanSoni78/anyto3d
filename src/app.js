@@ -119,7 +119,7 @@ let cachedDepth = null,
   coat = 'auto',
   wall = 0.055,
   strength = 1
-const hasAI = !!$('#depthPayload')
+const hasAI = !!WEB_AI || !!$('#depthPayload')
 let photos = Array(6).fill(null),
   sample = true,
   worker = null,
@@ -246,8 +246,8 @@ function status() {
   $('#depthRow').hidden = !hasAI || !!fusion || blockMode
   all('[data-res]').forEach((b, i) => {
     b.textContent = blockMode
-      ? ['32 cells', '64 cells', '96 cells'][i]
-      : ['Draft', 'Standard', 'Fine'][i]
+      ? ['32 cells', '64 cells', '96 cells', '128 cells'][i]
+      : ['Draft', 'Standard', 'Fine', 'Ultra'][i]
   })
   $('#withAI').disabled = busy
   $('#shape option[value=wildlife]').textContent = photos.some((p) => p?.anatomy)
@@ -318,7 +318,7 @@ function setProject(list, name, isSample = false) {
   refine = true
   blend = true
   balance = makeMaps = true
-  high = false
+  high = !isSample && (navigator.deviceMemory ?? 4) >= 8
   finish = null
   coat = 'auto'
   strength = 1
@@ -347,6 +347,7 @@ async function demo() {
   }
 }
 function modelPack() {
+  if (WEB_AI) return null
   const base64 = $('#depthPayload').textContent
   return Uint8Array.fromBase64
     ? Uint8Array.fromBase64(base64)
@@ -383,16 +384,23 @@ function isolateInDialog(button, list, apply) {
       } else button.textContent = 'Cutting ' + data.step + ' / ' + list.length + '…'
     }
     const pack = modelPack()
-    process.postMessage({ cut: true, pack, photos: list.map(({ w, h, rgba }) => ({ w, h, rgba })) }, [
-      pack.buffer,
-    ])
+    process.postMessage(
+      {
+        cut: true,
+        pack,
+        assets: WEB_AI,
+        base: document.baseURI,
+        photos: list.map(({ w, h, rgba }) => ({ w, h, rgba })),
+      },
+      pack ? [pack.buffer] : []
+    )
   } catch (e) {
     finish(e.message)
   } finally {
     URL.revokeObjectURL(url)
   }
 }
-function estimate() {
+function estimate(side) {
   const url = URL.createObjectURL(new Blob([NEURAL], { type: 'text/javascript' }))
   function fail(e) {
     stop()
@@ -405,13 +413,13 @@ function estimate() {
     worker = new Worker(url, { type: 'module' })
     busy = true
     status()
-    $('#stage').textContent = 'Opening offline depth model'
+    $('#stage').textContent = 'Loading depth model'
     $('progress').value = 1
     worker.onerror = fail
     worker.onmessage = ({ data }) => {
       if (data.error) return fail(data.error)
       if (data.maps) {
-        cachedDepth = data.maps
+        cachedDepth = { side, maps: data.maps }
         stop()
         build()
         return
@@ -420,7 +428,10 @@ function estimate() {
       $('progress').value = 3 + (data.step - 1) * 9
     }
     const pack = modelPack()
-    worker.postMessage({ pack, photos, side: 336 }, [pack.buffer])
+    worker.postMessage(
+      { pack, photos, side, assets: WEB_AI, base: document.baseURI },
+      pack ? [pack.buffer] : []
+    )
   } catch (e) {
     fail(e)
   } finally {
@@ -431,7 +442,8 @@ $('#withAI').onchange = () => changed(false)
 function build() {
   if (!viewer || busy || !photos.every(Boolean)) return
   const ai = hasAI && $('#withAI').checked && !$('#depthRow').hidden
-  if (ai && !cachedDepth) return estimate()
+  const side = detail === 320 ? 518 : detail === 240 ? 420 : 336
+  if (ai && (!cachedDepth || cachedDepth.side !== side)) return estimate(side)
   const shape = $('#shape').value
   const options = {
     resolution: detail,
@@ -442,9 +454,9 @@ function build() {
     balance,
     refine,
     maps: makeMaps,
-    high,
+    high: high || detail === 320,
     coat: coat === 'auto' ? undefined : coat,
-    neural: ai ? cachedDepth : null,
+    neural: ai ? cachedDepth.maps : null,
     strength,
     wall,
   }
@@ -812,8 +824,8 @@ $('#advanced').onclick = () => {
  <label><input id="balance" type="checkbox" ${balance ? 'checked' : ''}> Match exposure and color across views</label>
  <label><input id="refine" type="checkbox" ${refine ? 'checked' : ''}> Align details along texture seams</label>
  <label><input id="makeMaps" type="checkbox" ${makeMaps ? 'checked' : ''}> Generate normal and material maps</label>
- <label><input id="high" type="checkbox" ${high ? 'checked' : ''}> Extra texture detail · Fine only, up to 4K</label>
- <p>These options require blending. Extra detail uses more memory. Try Standard on mobile.</p>
+ <label><input id="high" type="checkbox" ${high ? 'checked' : ''}> Up to 4K textures on Fine</label>
+ <p>Ultra uses up to 4K automatically with blending. Use Standard on low-memory devices.</p>
  <label for="coat">Coat geometry in the textured preview and GLB</label>
  <select id="coat"><option value="auto">Auto · short fur in Wildlife</option><option value="off">Off</option><option value="short">Short fur</option><option value="long">Shaggy fur</option></select>
  <div ${hasAI ? '' : 'hidden'}><label for="strength">AI depth strength · <output id="level">${Math.round(strength * 100)}%</output></label>
@@ -1388,7 +1400,7 @@ $('#projectFile').onchange = async (e) => {
       !Array.isArray(v.photos) ||
       v.photos.length !== 6 ||
       typeof v.name !== 'string' ||
-      ![88, 160, 240].includes(v.detail) ||
+      ![88, 160, 240, 320].includes(v.detail) ||
       ![
         'auto',
         'blocks',

@@ -49,31 +49,36 @@ export async function estimateViews(photos, model, wasm, progress = () => {}, si
   ort.env.wasm.proxy = false
   const uri = wasm ? URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })) : null
   if (uri) ort.env.wasm.wasmPaths = { wasm: uri }
-  const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
+  let session
   const maps = []
   try {
+    session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
     for (let i = 0; i < photos.length; i++) {
       progress(i)
       const { pix, valid, cols, rows, x0, y0, scale } = input(photos[i], side)
       const tensor = new ort.Tensor('float32', pix, [1, 3, rows, cols])
-      const output = await session.run({ pixel_values: tensor })
-      const arr = output.predicted_depth.data
-      if (arr.length !== cols * rows) throw Error('Unexpected prediction size.')
-      const samples = arr.filter((d, i) => Number.isFinite(d) && valid[i]).sort()
-      const low = samples[Math.floor(0.018 * samples.length)],
-        high = samples[Math.floor(0.982 * samples.length)]
-      if (!Number.isFinite(high - low) || samples.length < 24)
-        throw Error('Too few foreground pixels to estimate depth. Check the cutouts.')
-      const range = Math.max(high - low, 0.09 * Math.max(0, high), 1e-6)
-      const data = valid.map((bit, j) =>
-        bit ? Math.min(255, Math.max(1, Math.round(1 + (254 * (arr[j] - low)) / range))) : 0
-      )
-      maps.push({ cols, rows, x0, y0, scale, data })
-      tensor.dispose()
-      output.predicted_depth.dispose()
+      let output
+      try {
+        output = await session.run({ pixel_values: tensor })
+        const arr = output.predicted_depth.data
+        if (arr.length !== cols * rows) throw Error('Unexpected prediction size.')
+        const samples = arr.filter((d, i) => Number.isFinite(d) && valid[i]).sort()
+        const low = samples[Math.floor(0.018 * samples.length)],
+          high = samples[Math.floor(0.982 * samples.length)]
+        if (!Number.isFinite(high - low) || samples.length < 24)
+          throw Error('Too few foreground pixels to estimate depth. Check the cutouts.')
+        const range = Math.max(high - low, 0.09 * Math.max(0, high), 1e-6)
+        const data = valid.map((bit, j) =>
+          bit ? Math.min(255, Math.max(1, Math.round(1 + (254 * (arr[j] - low)) / range))) : 0
+        )
+        maps.push({ cols, rows, x0, y0, scale, data })
+      } finally {
+        tensor.dispose()
+        for (const part of Object.values(output || {})) part.dispose()
+      }
     }
   } finally {
-    await session.release()
+    await session?.release()
     if (uri) URL.revokeObjectURL(uri)
   }
   return maps
