@@ -1,3 +1,5 @@
+import { attachMap, mapCanvas, mapType, setType } from './map-codec.js'
+import { showDepthMaps } from './map-inspector.js'
 import { rigs } from './lighting.js'
 import { audit, orient } from './quality.js'
 import { controls, finishSettings } from './surface.js'
@@ -238,22 +240,36 @@ function renderCards() {
   })
 }
 const hasGradients = () => photos.length === 6 && photos.every((p) => p?.gradient)
-let reverse = false
+let reverse = false,
+  roughnessHints = true
 function status() {
   const count = photos.filter(Boolean).length
   if (!viewer) return
   const maps = photos.filter((p) => p?.surface).length
+  const kind = setType(photos)
   const fusion = maps && ['auto', 'vehicle'].includes($('#shape').value)
   const blockMode = $('#shape').value === 'blocks'
-  $('#detailSource').textContent = hasGradients()
+  const relative = hasGradients()
+  $('#detailSource').textContent = relative
     ? result?.gradientViews == null
-      ? 'Gradient depth · 6 maps'
+      ? 'Gradient depth'
       : result.gradientViews
-        ? 'Gradient depth · ' + result.gradientViews + '/6 used'
-        : 'Gradients skipped · low fit'
+        ? 'Depth · ' + result.gradientViews + '/6'
+        : 'Low fit · skipped'
     : 'AI surface detail'
-  $('#withAI').setAttribute('aria-label', $('#detailSource').textContent)
-  $('#depthRow').hidden = (!hasAI && !hasGradients()) || !!fusion || blockMode
+  $('#withAI').setAttribute('aria-label', relative ? 'Gradient depth' : 'AI surface detail')
+  $('#depthRow').hidden = (!hasAI && !relative) || !!fusion || blockMode
+  $('#depthTools').hidden = count !== 6 || (!kind && (!hasAI || blockMode))
+  $('#depthTools').disabled = busy
+  $('#depthTools').textContent = kind
+    ? kind === 'g2'
+      ? 'Inspect G2'
+      : kind === 'layers'
+        ? 'Inspect layers'
+        : 'Inspect maps'
+    : 'Gradient 2'
+  $('#depthTools').title = kind ? 'Inspect the six depth maps' : 'Build two-pass depth maps locally'
+  $('#depthBar').hidden = $('#depthRow').hidden && $('#depthTools').hidden
   all('[data-res]').forEach((b, i) => {
     b.textContent = blockMode
       ? ['32 cells', '64 cells', '96 cells', '128 cells'][i]
@@ -263,7 +279,12 @@ function status() {
   $('#shape option[value=wildlife]').textContent = photos.some((p) => p?.anatomy)
     ? 'Wildlife · anatomy guide'
     : 'Wildlife · four legs'
-  $('#shape option[value=auto]').textContent = maps ? 'Depth fusion · ' + maps + ' maps' : 'Auto detect'
+  $('#shape option[value=auto]').textContent =
+    kind === 'layers'
+      ? 'Layered depth · 6 maps'
+      : maps
+        ? 'Depth fusion · ' + maps + ' maps'
+        : 'Auto detect'
   $('#count').innerHTML = (count === 6 ? icon('CheckCircle2') : '') + count + ' / 6'
   $('#example').hidden = !sample
   $('#generate').disabled = count !== 6 || busy || !viewer
@@ -286,7 +307,13 @@ function status() {
   $('#finish').hidden = $('[data-format=maps]').hidden = !canFinish
   if (!canFinish) closeFinish()
   $('#meshPanel').hidden = !imported
-  $('[data-format=depthzip]').hidden = !(imported || maps === 6 || hasGradients())
+  $('[data-format=depthzip]').hidden = !(imported || kind)
+  $('[data-format=depthzip] small').textContent =
+    kind === 'g2'
+      ? '6 colors + 6 RGB maps'
+      : kind === 'layers'
+        ? '6 colors + 6 layered maps'
+        : 'Six images + depth maps'
 
   for (const id of ['.sources', '.settings', '.build']) $(id).hidden = imported
   $('#save').disabled = imported
@@ -336,6 +363,7 @@ function setProject(list, name, isSample = false) {
   cachedDepth = null
   photos = list
   reverse = false
+  roughnessHints = true
   $('#withAI').checked = hasGradients()
   sample = isSample
   rename(name)
@@ -411,7 +439,7 @@ function isolateInDialog(button, list, apply) {
     URL.revokeObjectURL(url)
   }
 }
-function estimate(side) {
+function estimate(side, paired = false) {
   const url = URL.createObjectURL(new Blob([NEURAL], { type: 'text/javascript' }))
   function fail(e) {
     stop()
@@ -429,10 +457,29 @@ function estimate(side) {
     worker.onerror = fail
     worker.onmessage = ({ data }) => {
       if (data.error) return fail(data.error)
+      if (data.paired) {
+        stop()
+        photos = photos.map((p, i) => {
+          const { surface, layerG, layerB, roughness, ...color } = p
+          return { ...color, ...data.paired[i] }
+        })
+        cachedDepth = null
+        reverse = false
+        $('#withAI').checked = true
+        changed(false)
+        build()
+        return
+      }
       if (data.maps) {
         cachedDepth = { side, maps: data.maps }
         stop()
         build()
+        return
+      }
+      if (paired) {
+        $('#stage').textContent =
+          'Gradient 2 · ' + names[(data.step - 1) >> 1] + ' (' + data.step + '/12)'
+        $('progress').value = 3 + 7 * data.step
         return
       }
       $('#stage').textContent = 'AI depth · ' + names[data.step - 1] + ' (' + data.step + '/6)'
@@ -440,7 +487,7 @@ function estimate(side) {
     }
     const pack = modelPack()
     worker.postMessage(
-      { pack, photos, side, assets: WEB_AI, base: document.baseURI },
+      { pack, photos, paired, side, assets: WEB_AI, base: document.baseURI },
       pack ? [pack.buffer] : []
     )
   } catch (e) {
@@ -450,6 +497,26 @@ function estimate(side) {
   }
 }
 $('#withAI').onchange = () => changed(false)
+$('#depthTools').onclick = () => {
+  if (busy || !photos.every(Boolean)) return
+  const kind = setType(photos)
+  if (kind)
+    return showDepthMaps(dialog, photos, kind, result, reverse, async () => {
+      download(await pack(photos), 'zip', ($('#name').value || 'Model') + '-' + kind)
+    })
+  dialog(
+    'Create Gradient 2 maps',
+    `
+    <p>Estimate depth twice for each of your six views, including a mirrored pass. Areas where the estimates disagree get less influence.</p>
+    <p>The model runs on this device. The first run may download AI files. You can cancel while it runs.</p>
+    <p>Once the model is ready, choose <b>Inspect G2</b> to see depth and confidence or download the 12-image ZIP.</p>
+    <div class="actions"><div class="spacer"></div><button class="primary" id="createG2">Create maps</button></div>`
+  )
+  $('#createG2').onclick = () => {
+    modal.close()
+    estimate(detail >= 240 ? 518 : 378, true)
+  }
+}
 function build() {
   if (!viewer || busy || !photos.every(Boolean)) return
   const enabled = $('#withAI').checked && !$('#depthRow').hidden
@@ -470,6 +537,7 @@ function build() {
     high: high || detail === 320,
     coat: coat === 'auto' ? undefined : coat,
     gradient,
+    roughnessHints,
     reverse,
     neural: ai ? cachedDepth.maps : null,
     strength,
@@ -519,6 +587,9 @@ function build() {
           method: data.method,
           gains: data.gains,
           ai,
+          gradientReport: data.gradientReport,
+          gradientCuts: data.gradientCuts,
+          gapCount: data.gapCount,
           gradientViews: gradient ? data.gradientViews : null,
           surfaceTriangles: data.geometry.index.length / 3,
           n: data.n,
@@ -850,12 +921,13 @@ $('#advanced').onclick = () => {
  <label><input id="makeMaps" type="checkbox" ${makeMaps ? 'checked' : ''}> Generate normal and material maps</label>
  <label><input id="high" type="checkbox" ${high ? 'checked' : ''}> Up to 4K textures on Fine</label>
  <p>Ultra uses up to 4K automatically with blending. Use Standard on low-memory devices.</p>
+ <label ${setType(photos) === 'g2' ? '' : 'hidden'}><input id="roughnessHints" type="checkbox" ${roughnessHints ? 'checked' : ''}> Use blue channel for surface roughness</label>
  <label for="coat">Coat geometry in the textured preview and GLB</label>
  <select id="coat"><option value="auto">Auto · short fur in Wildlife</option><option value="off">Off</option><option value="short">Short fur</option><option value="long">Shaggy fur</option></select>
  <div ${hasAI || hasGradients() ? '' : 'hidden'}><label for="strength">Depth strength · <output id="level">${Math.round(strength * 100)}%</output></label>
  <input id="strength" type="range" min="20" max="200" step="5" value="${Math.round(strength * 100)}">
  <label ${hasGradients() ? '' : 'hidden'}><input type="checkbox" id="reverse" ${reverse ? 'checked' : ''}> Darker pixels are nearer</label>
- <p ${hasGradients() ? '' : 'hidden'}>White is near by default. Zero is always background. Lower strength for dents or disable Gradient depth to compare.</p>
+ <p ${hasGradients() ? '' : 'hidden'}>White is near by default. Zero is always background. 100% is the calibrated default for relative maps. Higher values can cause dents. Use Inspect maps to check the fit.</p>
  <p ${hasGradients() ? 'hidden' : ''}>Optional local relief from Depth Anything V2 Small. Estimates may distort flat surfaces. Rounded surfaces and animals use a gentler effect. Calibrated depth takes priority.</p></div>
  </div><h3>View alignment</h3><label><input id="tolerance" type="checkbox" ${slack ? 'checked' : ''}> Allow a small mismatch between opposite views</label><p>Relaxes the intersection by two grid cells. This can preserve thin parts but may also fill small openings.</p><div class="actions"><button class="outline" id="reset">Reset</button><div class="spacer"></div><button class="primary" id="apply">Apply settings</button></div>`
   )
@@ -866,6 +938,7 @@ $('#advanced').onclick = () => {
     $('#wall').value = 5.5
     $('#wall').oninput()
     $('#reverse').checked = false
+    $('#roughnessHints').checked = true
     $('#strength').value = 100
     $('#level').textContent = '100%'
     $('#refine').checked = $('#balance').checked = $('#makeMaps').checked = true
@@ -890,6 +963,7 @@ $('#advanced').onclick = () => {
     blend = $('#blend').checked
     coat = $('#coat').value
     wall = Number($('#wall').value) / 100
+    roughnessHints = $('#roughnessHints').checked
     reverse = $('#reverse').checked
     strength = Number($('#strength').value) / 100
     modal.close()
@@ -909,7 +983,7 @@ $('#guide').onclick = () =>
  <p>Choose <b>House or monument</b> for buildings with eaves, rectilinear walls or arched openings. Dark rectangular panes can become recesses. Choose <b>Winged figure</b> for a centered standing figure with two raised wings behind it. <b>Voxel blocks</b> keeps pixel edges and joins flat faces. You can import a PNG skin from the Project menu.</p>
  <p><b>Vehicle</b> fits two or three axles from the tire contact patches. Keep the wheels straight, clear the ground shadow and show the full side in Front or Left. Dark rims can need this preset. Windows use the source colors.</p>
  <p><b>Wildlife</b> estimates a standing four-legged animal from these views. Use a right-facing full profile for Front, the opposite profile for Back, a head-on Right, and rear Left. Show gaps beneath the belly and between the paws. With an optional anatomy.json guide, the app fits those cross sections to your views. Use <b>Animal · organic</b> for other poses.</p>
- <p>Use six images of the same still subject. For a single 3 × 2 reference sheet use Front, Back, Right across the first row and Left, Top, Bottom below. Add six .gradient.png maps for relative relief or six measured .depth.png maps for Depth fusion. Weak gradients are skipped.</p>
+ <p>Use six images of the same still subject. For a single 3 × 2 reference sheet use Front, Back, Right across the first row and Left, Top, Bottom below. Add six .g2.png RGB maps for relative depth, confidence and roughness. Use .layers.png for measured gaps. Earlier .gradient.png and .depth.png maps still work. Weak gradients are skipped.</p>
  <p>Use Finish to inspect base color and adjust surface maps after blending. Hidden surfaces are estimates. AI detail can add local relief but can mistake lighting for shape. Compare in Solid and check the back and underside before exporting. GLB embeds textures and optional fur. STL contains only the surface.</p>`
   )
 
@@ -1012,8 +1086,7 @@ async function batch(files, mode = 'auto', prepared = null) {
         sheet = true
         break
       }
-      if (file.gradientFile) p.gradient = await readSurface(p, file.gradientFile, true)
-      if (file.surfaceFile) p.surface = await readSurface(p, file.surfaceFile)
+      if (file.mapKind) await attachMap(p, file.gradientFile || file.surfaceFile, file.mapKind)
       const i = names.findIndex((n) => new RegExp('(^|[^a-z])' + n + '([^a-z]|$)', 'i').test(file.name))
       if (i < 0 || assigned.has(i)) pending.push(p)
       else {
@@ -1084,7 +1157,7 @@ async function batch(files, mode = 'auto', prepared = null) {
     }
     const cut = $('#isolateAll')
     list = list.map((p) => p && { ...p })
-    const targets = list.filter((p) => p && !p.surface)
+    const targets = list.filter((p) => p && !p.surface && !p.gradient)
     if (guess) {
       const initial = list.slice()
       let paired = false
@@ -1149,17 +1222,23 @@ async function batch(files, mode = 'auto', prepared = null) {
 function edit(i) {
   let p = { ...photos[i], mask: photos[i].mask.slice() },
     carving = false,
+    channel = '',
     tool = 0,
     previous = null,
     seeds = null
   p.depth = p.depth?.slice()
+  if (p.certainty && !p.roughness) p.roughness = new Uint8Array(p.mask.length)
   const history = []
   dialog(
     names[i] + ' view',
     `<p>Purple is removed. Adjust the cutout first, then brush over the image to refine it.</p>
  <div class="row"><select id="method" aria-label="Cutout method"><option value="auto">Auto cutout</option><option value="edge">Connected background</option><option value="alpha">Transparency only</option><option value="full">Use entire frame</option></select>
  <label>Threshold <input type="range" min="1" max="160" id="threshold"></label></div>
- <div class="row tools"><button class="outline" id="cutAI" hidden>AI cutout</button><button class="outline" id="dust">Clear specks</button><button class="outline" id="carve">Carve depth</button><label id="insetLabel" hidden>Depth <input type="range" min="2" max="100" value="25" id="inset"><output>25%</output></label></div><div class="paintbox"><canvas id="paint"></canvas></div>
+ <div class="row tools"><button class="outline" id="cutAI" hidden>AI cutout</button><button class="outline" id="dust">Clear specks</button><button class="outline" id="carve">Carve depth</button><label id="insetLabel" hidden>Depth <input type="range" min="2" max="100" value="25" id="inset"><output>25%</output></label></div>
+ <div class="row tools channelBrush" ${p.certainty ? '' : 'hidden'}>
+ <select id="paintChannel" aria-label="Brush channel"><option value="">Edit cutout</option><option value="certainty">G2 · Confidence</option><option value="roughness">G2 · Roughness</option><option value="gradient">G2 · Depth</option></select>
+ <label id="amountLabel" hidden>Value <input id="paintValue" type="range" min="0" max="100" value="0"><output id="brushAmount">0%</output></label>
+ </div><div class="paintbox"><canvas id="paint"></canvas></div>
  <div class="row tools"><button class="outline" id="guided">Guided cut</button><button class="outline chosen" id="erase">${icon('Eraser')}Erase</button><button class="outline" id="restore">${icon('Brush')}Restore</button><label>Size <input type="range" id="radius" min="1" max="70" value="14"></label></div>
  <div class="row tools"><button id="rotate">${icon('RotateCw')}Rotate</button><button id="flip">${icon('FlipHorizontal2')}Flip</button><button id="undo">${icon('Undo2')}Undo</button><button id="invert">Invert</button></div>
  <div class="actions"><button id="remove" class="danger icon" title="Remove view">${icon('Trash2')}</button><button class="outline" id="replace">${icon('Replace')}Replace</button><span class="spacer"></span><button class="primary" id="apply">Apply changes</button></div>`,
@@ -1171,7 +1250,24 @@ function edit(i) {
     c.width = p.w
     c.height = p.h
     ctx.drawImage(raster(p, 'overlay'), 0, 0)
-    if (p.depth) {
+    if (channel) {
+      const img = ctx.getImageData(0, 0, p.w, p.h)
+      for (let k = 0; k < p.mask.length; k++) {
+        if (!p.mask[k] || !p.gradient[k]) continue
+        const v = p[channel][k] / 255,
+          a = img.data,
+          j = k * 4
+        const rgb =
+          channel === 'certainty'
+            ? [255 - 225 * v, 75 + 150 * v, 35 + 130 * v]
+            : channel === 'roughness' && !v
+              ? [61, 90, 143]
+              : [255 * v, 255 * v, 255 * v]
+        for (let d = 0; d < 3; d++) a[j + d] = 0.34 * a[j + d] + 0.66 * rgb[d]
+      }
+      ctx.putImageData(img, 0, 0)
+    }
+    if (!channel && p.depth) {
       const img = ctx.getImageData(0, 0, p.w, p.h)
       for (let k = 0; k < p.depth.length; k++)
         if (p.depth[k]) {
@@ -1191,12 +1287,13 @@ function edit(i) {
         }
       ctx.putImageData(img, 0, 0)
     }
-    $('#cutAI').hidden = !hasAI || !!p.surface || !!seeds || carving
-    $('#method').disabled = !!seeds
+    $('#cutAI').hidden = !hasAI || !!p.surface || !!p.gradient || !!seeds || carving
+    $('#method').disabled = !!seeds || !!channel
+    $('#paintChannel').disabled = !!seeds || carving
     $('#method').value = p.mode
     $('#threshold').value = p.threshold
     $('#threshold').disabled =
-      !!seeds || ['alpha', 'full'].includes(p.mode) || (p.mode === 'auto' && hasAlpha(p))
+      !!channel || !!seeds || ['alpha', 'full'].includes(p.mode) || (p.mode === 'auto' && hasAlpha(p))
     $('#undo').disabled = !history.length
   }
   function hasAlpha(p) {
@@ -1255,7 +1352,30 @@ function edit(i) {
     p.mask = cleanMask(p, 0.004)
     draw()
   }
-  $('#inset').oninput = (e) => ($('output').textContent = e.target.value + '%')
+  $('#inset').oninput = (e) => ($('#insetLabel output').textContent = e.target.value + '%')
+  $('#paintValue').oninput = () => ($('#brushAmount').textContent = $('#paintValue').value + '%')
+  $('#paintChannel').onchange = () => {
+    channel = $('#paintChannel').value
+    const instructions = {
+      certainty:
+        'Paint 0% to ignore unreliable depth, or increase confidence up to 100%. Green indicates stronger influence. Red areas have less.',
+      roughness:
+        'Paint low values on glossy areas and high values on matte surfaces. Zero uses automatic finish, shown in blue.',
+      gradient:
+        'Paint the source depth channel. White is near by default. Black outside the subject stays protected.',
+    }
+    $('#content p').textContent =
+      instructions[channel] ||
+      'Purple is removed. Adjust the cutout first, then brush over the image to refine it.'
+    $('#amountLabel').hidden = !channel
+    $('#paintValue').value = channel === 'certainty' ? 0 : 50
+    $('#paintValue').oninput()
+    for (const id of ['#guided', '#dust', '#invert', '#carve']) $(id).disabled = !!channel
+    $('#erase').textContent = channel ? 'Paint' : 'Erase'
+    $('#restore').textContent = channel === 'roughness' ? 'Auto' : channel ? '100%' : 'Restore'
+    $('#erase').click()
+    draw()
+  }
   $('#carve').onclick = () => {
     if (seeds) $('#guided').click()
     carving = !carving
@@ -1302,7 +1422,17 @@ function edit(i) {
       for (let row = Math.max(0, Math.floor(b - r)); row <= Math.min(p.h - 1, b + r); row++)
         for (let col = Math.max(0, Math.floor(a - r)); col <= Math.min(p.w - 1, a + r); col++)
           if ((col - a) ** 2 + (row - b) ** 2 <= Math.max(r * r, 1)) {
-            if (carving) {
+            if (channel) {
+              const j = row * p.w + col
+              if (p.mask[j] && p.gradient[j]) {
+                const v = tool
+                  ? channel === 'roughness'
+                    ? 0
+                    : 255
+                  : Math.round((+$('#paintValue').value * 255) / 100)
+                p[channel][j] = channel === 'gradient' ? Math.max(1, v) : v
+              }
+            } else if (carving) {
               p.depth ??= new Uint8Array(p.w * p.h)
               p.depth[row * p.w + col] = tool ? 0 : Math.round(+$('#inset').value * 2.55)
             } else if (seeds) seeds[row * p.w + col] = tool ? 1 : 2
@@ -1314,6 +1444,7 @@ function edit(i) {
   }
   c.onpointerdown = (e) => {
     push()
+    if (channel) p[channel] = p[channel].slice()
     previous = null
     c.setPointerCapture(e.pointerId)
     stroke(e)
@@ -1378,8 +1509,8 @@ $('#save').onclick = () => {
     p
       ? {
           anatomy: p.anatomy,
-          gradient: p.gradient ? raster({ ...p, mask: p.gradient }, 'depth').toDataURL() : undefined,
-          surface: p.surface ? raster({ ...p, mask: p.surface }, 'depth').toDataURL() : undefined,
+          mapKind: mapType(p),
+          mapImage: mapType(p) ? mapCanvas(p, false).toDataURL() : undefined,
           depth: p.depth ? raster({ ...p, mask: p.depth }, 'depth').toDataURL() : undefined,
           image: raster(p).toDataURL(),
           mask: raster(p, 'mask').toDataURL(),
@@ -1409,6 +1540,7 @@ $('#save').onclick = () => {
           wall,
           exportMm: $('#mm').checkValidity() && +$('#mm').value ? +$('#mm').value : 100,
           reverse,
+          roughnessHints,
           ai: $('#withAI').checked,
           ratio,
           slack,
@@ -1472,8 +1604,9 @@ $('#projectFile').onchange = async (e) => {
         throw Error('Invalid saved mask.')
       p.mask = p.mask.map((_, k) => +(mask.rgba[4 * k] > 127))
       if (item.anatomy) p.anatomy = validateGuide(item.anatomy)
-      if (item.gradient) p.gradient = await readSurface(p, await urlBlob(item.gradient), true)
-      if (item.surface) p.surface = await readSurface(p, await urlBlob(item.surface))
+      if (item.mapImage) await attachMap(p, await urlBlob(item.mapImage), item.mapKind, false)
+      else if (item.gradient) await attachMap(p, await urlBlob(item.gradient), 'gradient', false)
+      else if (item.surface) await attachMap(p, await urlBlob(item.surface), 'depth', false)
       if (item.depth) {
         const depth = await readImage(await urlBlob(item.depth))
         if (depth.w !== p.w || depth.h !== p.h) throw Error('Invalid depth image')
@@ -1502,6 +1635,7 @@ $('#projectFile').onchange = async (e) => {
       $('#mm').value = v.exportMm
     wall = Number.isFinite(v.wall) ? Math.max(0.015, Math.min(0.16, v.wall)) : 0.055
     strength = Number.isFinite(v.strength) ? Math.max(0.2, Math.min(2, v.strength)) : 1
+    roughnessHints = v.roughnessHints !== false
     reverse = !!v.reverse
     $('#withAI').checked = (hasAI || hasGradients()) && !!v.ai
     if (!hasAI && !hasGradients() && v.ai)
@@ -1621,8 +1755,7 @@ async function importArchive(file, example = false) {
     const list = []
     for (const f of order) {
       const p = await readImage(f)
-      if (f.gradientFile) p.gradient = await readSurface(p, f.gradientFile, true)
-      if (f.surfaceFile) p.surface = await readSurface(p, f.surfaceFile)
+      if (f.mapKind) await attachMap(p, f.gradientFile || f.surfaceFile, f.mapKind)
       list.push(p)
     }
     if (!example && !files.anatomy && !list.some((p) => p.surface) && list.some(needsReview))
@@ -1767,30 +1900,6 @@ $('#classic').onclick = async () => {
   }
 }
 
-async function readSurface(p, blob, relative = false) {
-  const { w, h, rgba } = await readImage(blob)
-  if (w !== p.w || h !== p.h) throw Error('Each depth map must match its color image dimensions.')
-  let valid = 0,
-    outside = 0,
-    total = 0
-  const map = p.mask.map((bit, i) => {
-    const r = rgba[i * 4]
-    if (relative && !bit && r) outside++
-    if (bit) {
-      total++
-      if (r && r === rgba[i * 4 + 1] && r === rgba[i * 4 + 2]) valid++
-    }
-    return r
-  })
-  if (relative && (!total || valid < 0.85 * (total + outside)))
-    throw Error(
-      'Gradient alignment failed. Match the color silhouette, use grayscale and clear the background to black.'
-    )
-  if (valid < total * 0.85)
-    throw Error('Depth maps must be grayscale and aligned to the subject. See 3D.md.')
-  return map
-}
-
 function exampleZip(id) {
   const base64 = $('#pack' + id).textContent
   const bytes = Uint8Array.fromBase64
@@ -1805,7 +1914,7 @@ function loadExample(id) {
 $('#animals').onclick = () => {
   dialog(
     'Example library',
-    '<p>Choose a subject to replace this project, or download its source ZIP. The red supercar uses six renders with simulated relative gradients. The five mammals, winged statue, 4×4, buildings, arch and jar use AI-generated views. The ranger uses an original pixel skin. The tiger also has a hand-measured anatomy guide. Additional objects use Poly Haven materials and meshes (CC0) rendered to color images. Cher Ami uses renders and depth from a Smithsonian Open Access scan (CC0).</p><div class="animalGallery"></div><details><summary>Calibrated depth tests</summary><div class="animalGallery calibration"></div></details>',
+    '<p>Choose a subject to replace this project, or download its source ZIP. Sprint uses six AI-generated images with paired depth estimates. The red supercar uses simulated relative gradients. The layered car uses measured surfaces and gaps. The five mammals, winged statue, 4×4, buildings, arch and jar use AI-generated views. The ranger uses an original pixel skin. The tiger also has a hand-measured anatomy guide. Additional objects use Poly Haven materials and meshes (CC0) rendered to color images. Cher Ami uses renders and depth from a Smithsonian Open Access scan (CC0).</p><div class="animalGallery"></div><details><summary>Calibrated depth tests</summary><div class="animalGallery calibration"></div></details>',
     'library'
   )
   for (const { id, title, description, thumbnail, url } of EXAMPLES) {

@@ -99,9 +99,12 @@ export function canvas(w, h) {
   c.height = h
   return c
 }
-export async function readImage(blob, maxSide = 1600) {
+export async function readImage(blob, maxSide = 1600, dataMap = false) {
   if (blob.size > 35 * 1024 * 1024) throw Error('Use a photo smaller than 35 MB.')
-  const img = await createImageBitmap(blob).catch(() => {
+  const img = await createImageBitmap(
+    blob,
+    dataMap ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {}
+  ).catch(() => {
     throw Error('Cannot decode photo. Try PNG, JPEG or WebP.')
   })
   const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
@@ -112,11 +115,22 @@ export async function readImage(blob, maxSide = 1600) {
     throw Error('Use an image at least 8 pixels on each side, up to 65 MP.')
   }
   const ctx = canvas(w, h).getContext('2d')
+  const sourceW = img.width,
+    sourceH = img.height
+  ctx.imageSmoothingEnabled = !dataMap
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(img, 0, 0, w, h)
   img.close()
-  const photo = { w, h, rgba: ctx.getImageData(0, 0, w, h).data, mode: 'auto', threshold: 38 }
-  photo.mask = cutout(photo)
+  const photo = {
+    w,
+    h,
+    sourceW,
+    sourceH,
+    rgba: ctx.getImageData(0, 0, w, h).data,
+    mode: 'auto',
+    threshold: 38,
+  }
+  if (!dataMap) photo.mask = cutout(photo)
   return photo
 }
 export function raster({ w, h, rgba, mask }, style = 'original') {
@@ -144,19 +158,32 @@ export function raster({ w, h, rgba, mask }, style = 'original') {
 export function transform(p, mirror = false) {
   const { w, h } = p,
     rgba = new Uint8ClampedArray(p.rgba.length),
-    mask = new Uint8Array(w * h),
-    gradient = p.gradient ? new Uint8Array(w * h) : undefined,
-    surface = p.surface ? new Uint8Array(w * h) : undefined,
-    depth = p.depth ? new Uint8Array(w * h) : undefined
+    mask = new Uint8Array(w * h)
+  const extra = {}
+  const keys = ['gradient', 'certainty', 'roughness', 'layerG', 'layerB', 'surface', 'depth'].filter(
+    (k) => p[k]
+  )
+  for (const k of keys) extra[k] = new Uint8Array(w * h)
   for (let i = 0; i < w * h; i++) {
     const j = mirror ? i + w - 1 - 2 * (i % w) : (i % w) * h + h - 1 - Math.floor(i / w)
     for (let c = 0; c < 4; c++) rgba[4 * j + c] = p.rgba[4 * i + c]
     mask[j] = p.mask[i]
-    if (gradient) gradient[j] = p.gradient[i]
-    if (surface) surface[j] = p.surface[i]
-    if (depth) depth[j] = p.depth[i]
   }
-  return { ...p, w: mirror ? w : h, h: mirror ? h : w, mask, rgba, depth, surface, gradient }
+  for (const k of keys)
+    for (let i = 0; i < w * h; i++) {
+      const j = mirror ? i + w - 1 - 2 * (i % w) : (i % w) * h + h - 1 - Math.floor(i / w)
+      extra[k][j] = p[k][i]
+    }
+  return {
+    ...p,
+    ...extra,
+    w: mirror ? w : h,
+    h: mirror ? h : w,
+    sourceW: mirror ? p.sourceW : p.sourceH,
+    sourceH: mirror ? p.sourceH : p.sourceW,
+    mask,
+    rgba,
+  }
 }
 
 // Keep disconnected pieces, discarding only small islands relative to the main object.

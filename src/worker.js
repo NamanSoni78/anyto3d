@@ -63,6 +63,9 @@ onmessage = ({ data: { photos, options } }) => {
         support: baked?.support,
         vehicle: mesh.vehicle,
         gradientViews: mesh.gradientViews,
+        gradientReport: mesh.gradientReport,
+        gradientCuts: mesh.gradientCuts,
+        gapCount: mesh.gapCount,
         method: mesh.wheels
           ? mesh.wheels.wheels.length + ' axles · rounded tires and wheel wells'
           : mesh.vehicle

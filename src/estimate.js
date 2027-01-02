@@ -2,6 +2,7 @@
 // absolute scale nor a consistent origin across views. Keep it separate from
 // calibrated camera data (.depth.png) throughout import, fusion and export.
 import * as ort from 'onnxruntime-web/wasm'
+import { combineDepth } from './paired-depth.js'
 import { bounds } from './images.js'
 const mean = [0.485, 0.456, 0.406],
   sigma = [0.229, 0.224, 0.225]
@@ -44,7 +45,14 @@ function input(photo, side) {
     }
   return { pix, valid, cols, rows, x0, y0, scale }
 }
-export async function estimateViews(photos, model, wasm, progress = () => {}, side = 350) {
+export async function estimateViews(
+  photos,
+  model,
+  wasm,
+  progress = () => {},
+  side = 350,
+  mirror = false
+) {
   ort.env.wasm.numThreads = 1
   ort.env.wasm.proxy = false
   const uri = wasm ? URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })) : null
@@ -53,9 +61,20 @@ export async function estimateViews(photos, model, wasm, progress = () => {}, si
   const maps = []
   try {
     session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
-    for (let i = 0; i < photos.length; i++) {
+    for (let i = 0; i < photos.length * (mirror ? 2 : 1); i++) {
       progress(i)
-      const { pix, valid, cols, rows, x0, y0, scale } = input(photos[i], side)
+      const p = photos[mirror ? i >> 1 : i]
+      const { pix, valid, cols, rows, x0, y0, scale } = input(p, side)
+      const flip = mirror && i % 2
+      if (flip) {
+        for (let y = 0; y < rows; y++) {
+          valid.subarray(y * cols, (y + 1) * cols).reverse()
+          for (let c = 0; c < 3; c++) {
+            const start = (c * rows + y) * cols
+            pix.subarray(start, start + cols).reverse()
+          }
+        }
+      }
       const tensor = new ort.Tensor('float32', pix, [1, 3, rows, cols])
       let output
       try {
@@ -71,7 +90,7 @@ export async function estimateViews(photos, model, wasm, progress = () => {}, si
         const data = valid.map((bit, j) =>
           bit ? Math.min(255, Math.max(1, Math.round(1 + (254 * (arr[j] - low)) / range))) : 0
         )
-        maps.push({ cols, rows, x0, y0, scale, data })
+        maps.push({ cols, rows, x0: flip ? p.w - x0 - cols / scale : x0, y0, scale, data })
       } finally {
         tensor.dispose()
         for (const part of Object.values(output || {})) part.dispose()
@@ -82,4 +101,11 @@ export async function estimateViews(photos, model, wasm, progress = () => {}, si
     if (uri) URL.revokeObjectURL(uri)
   }
   return maps
+}
+
+// Mirror the actual network input (including padding), reusing the ONNX
+// session and the original color photographs.
+export async function pairedViews(photos, model, wasm, progress, side = 518) {
+  const maps = await estimateViews(photos, model, wasm, progress, side, true)
+  return photos.map((p, i) => combineDepth(p, maps[i * 2], maps[i * 2 + 1]))
 }

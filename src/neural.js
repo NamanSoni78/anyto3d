@@ -1,4 +1,4 @@
-import { estimateViews } from './estimate.js'
+import { estimateViews, pairedViews } from './estimate.js'
 import { isolateViews } from './isolate.js'
 import { unzipSync } from 'fflate'
 async function loadAsset(asset, base) {
@@ -8,7 +8,7 @@ async function loadAsset(asset, base) {
   if (bytes.length !== asset.size) throw Error('Incomplete AI download. Reload and retry.')
   return bytes
 }
-self.onmessage = async ({ data: { photos, pack, side, cut, assets, base } }) => {
+self.onmessage = async ({ data: { photos, pack, side, paired, cut, assets, base } }) => {
   try {
     const name = cut ? 'isolate.onnx' : 'network.onnx'
     let model, wasm
@@ -28,6 +28,12 @@ self.onmessage = async ({ data: { photos, pack, side, cut, assets, base } }) => 
       self.postMessage(
         { masks },
         masks.map((x) => x.buffer)
+      )
+    } else if (paired) {
+      const maps = await pairedViews(photos, model, wasm, progress, side)
+      self.postMessage(
+        { paired: maps },
+        maps.flatMap((m) => [m.gradient.buffer, m.certainty.buffer])
       )
     } else {
       const maps = await estimateViews(photos, model, wasm, progress, side)

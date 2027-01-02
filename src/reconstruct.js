@@ -1,3 +1,4 @@
+import { layerHit, cutLayers } from './layers.js'
 import { parallelSections } from './paired.js'
 import { roundEnvelope, supportShelf, pedestal } from './envelope.js'
 import { attachedProfile, recoverRidges, connectStrands } from './appendages.js'
@@ -10,6 +11,7 @@ import { landmarks, muzzleHeight } from './muzzle.js'
 import { eyes, fitEyes } from './eyes.js'
 import { sculpted, sculpture, spans } from './sections.js'
 import { detectWheels, wheelField, bodyPanel } from './wheels.js'
+import { fitGradients, cutTracker, carveLocal } from './gradient.js'
 import { inferRecess, gradientRecess } from './relief.js'
 import { alignIntervals, ellipseFit, cleanField } from './registration.js'
 import { estimateAnimal } from './quadruped.js'
@@ -71,6 +73,9 @@ function plane(photos, boxes, n, i) {
     mask = new Uint8Array(w * h),
     coverage = new Float32Array(w * h),
     surface = photos[i].surface ? new Float32Array(w * h).fill(Infinity) : null,
+    layered = !!photos[i].layerB,
+    gapNear = layered ? new Float32Array(w * h) : null,
+    gapFar = layered ? new Float32Array(w * h) : null,
     inset = photos[i].depth ? new Float32Array(w * h) : null
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -96,7 +101,19 @@ function plane(photos, boxes, n, i) {
       const pixel = x + y * w
       mask[pixel] = +(sum >= 13)
       coverage[pixel] = sum / 25
-      if (surface && nearest) {
+      if (layered && nearest) {
+        const p = photos[i],
+          len = n[normalAxes[i >> 1]]
+        const k = sample(p, boxes[i], i, (x + 0.5) / w, (y + 0.5) / h)
+        const r = p.surface[k],
+          g = p.layerG[k],
+          b = p.layerB[k]
+        surface[pixel] = len * (r && p.mask[k] ? layerHit(r, g, b) : (nearest - 1) / 254)
+        if (b && p.mask[k]) {
+          gapNear[pixel] = (len * (g - 1)) / 254
+          gapFar[pixel] = (len * (b - 1)) / 254
+        }
+      } else if (surface && nearest) {
         // Average quantization noise on a continuous surface, keep the
         // foreground envelope when a sample straddles an occlusion.
         const len = n[normalAxes[i >> 1]]
@@ -115,7 +132,7 @@ function plane(photos, boxes, n, i) {
   const sdf = inside.map((d, k) =>
     coverage[k] > 0 && coverage[k] < 1 ? coverage[k] - 0.5 : d ? d - 0.5 : 0.5 - outside[k]
   )
-  return { w, h, mask, sdf, a, b, inset, surface }
+  return { w, h, mask, sdf, a, b, inset, surface, gapNear, gapFar }
 }
 function pair(planes, i, slack, align) {
   const { a, b, w, h, sdf } = planes[i],
@@ -255,6 +272,7 @@ export function reconstruct(
     shading = false,
     neural = null,
     gradient = false,
+    legacy = false,
     reverse = false,
     strength = 1,
     wall = 0.055,
@@ -442,6 +460,7 @@ export function reconstruct(
           shading,
           neural,
           gradient,
+          legacy,
           reverse,
           strength,
           wall,
@@ -449,6 +468,8 @@ export function reconstruct(
         progress
       )
   }
+  const gapCount =
+    useDepth && planes.some((p) => p.gapNear) ? cutLayers(field, planes, pairs, n, w, stride) : 0
   if (insets) {
     for (let i = 0; i < 4; i++) {
       const [hi, lo] = pairs[i >> 1].depth
@@ -460,7 +481,10 @@ export function reconstruct(
       planes[i].inset = stroke
     }
   }
-  let gradientViews = 0
+  let gradientViews = 0,
+    gradientReport = null,
+    localVotes = null,
+    tracker = null
   if ((gradient || neural) && !useDepth && strength > 0) {
     progress(37, gradient ? 'Fitting six relative depth maps' : 'Combining local depth estimates')
     // An ellipse confirmed from an end view is stronger evidence of
@@ -476,30 +500,59 @@ export function reconstruct(
             : frame
               ? 0.86
               : 1
-    const fitted = gradient
-      ? photos.map((photo, i) =>
-          gradientRecess(photo, boxes[i], i, planes[i], pairs[i >> 1], n, strength, reverse)
-        )
-      : []
+    const fit =
+      gradient && !legacy ? fitGradients(photos, boxes, planes, pairs, n, strength, reverse) : null
+    gradientReport = fit?.reports
+    const fitted = fit
+      ? fit.insets
+      : gradient
+        ? photos.map((photo, i) =>
+            gradientRecess(photo, boxes[i], i, planes[i], pairs[i >> 1], n, strength, reverse)
+          )
+        : []
     // Require a majority. A strong opposite pair and a single borderline map can distort elongated objects.
     const accepted = fitted.filter(Boolean).length
-    if (accepted >= 4) gradientViews = accepted
+    if (gradientReport?.some((f) => f?.mode === 'Local')) {
+      // Local fits constrain only the parts of the volume confirmed from
+      // a second direction. Count before merging in manual edits.
+      localVotes = new Uint8Array(field.length)
+      for (let i = 0; i < 6; i++) {
+        if (!fitted[i]) continue
+        const { w: cols, a, b } = planes[i],
+          step = [1, w, stride],
+          axis = normalAxes[i >> 1]
+        const fromMax = [true, false, false, true, true, false][i]
+        const [high, low] = pairs[i >> 1].depth
+        for (let k = 0; k < fitted[i].length; k++) {
+          if (!fitted[i][k]) continue
+          const base = 1 + w + stride + (k % cols) * step[a] + Math.floor(k / cols) * step[b]
+          const amount = (high[k] - low[k] + 1) * fitted[i][k]
+          for (let j = 0; j + 0.5 < amount; j++)
+            localVotes[base + (fromMax ? high[k] - j : low[k] + j) * step[axis]] |= 1 << i
+        }
+      }
+    }
+    if (fit || accepted >= 4) gradientViews = accepted
+    if (fit && accepted) tracker = cutTracker(n, w, stride, volume)
     for (let i = 0; i < 6; i++) {
       if (gradient && (!gradientViews || !fitted[i])) continue
       const predicted = gradient
         ? fitted[i]
         : inferRecess(neural[i], boxes[i], i, planes[i], pairs[i >> 1], n, strength * confidence)
+      if (gradientReport?.[i]?.mode === 'Local') continue
+      if (tracker) planes[i].prediction = predicted
       const painted = planes[i].inset
       planes[i].inset = painted ? painted.map((d, j) => Math.max(d, predicted[j])) : predicted
     }
   }
+  if (localVotes) carveLocal(field, localVotes, w, stride, tracker)
   // Each stroke consumes a fraction of the occupied ray, from that camera.
   // Keep the original depth maps until all strokes are applied, making view
   // order irrelevant. Reproject once to measure the actual carved result.
   if (planes.some((p) => p.inset)) {
     progress(39, 'Carving surface detail')
     for (let i = 0; i < 6; i++) {
-      const { inset, w: cols, a, b } = planes[i]
+      const { inset, prediction, w: cols, a, b } = planes[i]
       if (!inset) continue
       const f = i >> 1,
         axis = normalAxes[f],
@@ -513,6 +566,13 @@ export function reconstruct(
         for (let j = 0; j < Math.ceil(amount) + 1; j++) {
           const at = base + (fromMax ? high[k] - j : low[k] + j) * step[axis]
           const dist = j + 0.5 - amount
+          if (
+            dist < 0 &&
+            field[at] > 0 &&
+            prediction &&
+            j + 0.5 < (high[k] - low[k] + 1) * prediction[k]
+          )
+            tracker.record(at)
           field[at] = Math.min(field[at], dist < 0 ? Math.min(-0.035, dist) : Math.max(0.035, dist))
         }
       }
@@ -536,7 +596,7 @@ export function reconstruct(
     roundEnvelope(field, n, radius, 0.485, foot?.count || baseRows)
   const removed =
     !voxel && !useDepth && shape !== 'hard' ? cleanField(field, w, stride, volume, !!wings) : 0
-  if (rounded || removed || planes.some((p) => p.inset)) {
+  if (gapCount || localVotes || rounded || removed || planes.some((p) => p.inset)) {
     volume = 0
     for (const p of pairs) {
       p.depth[0].fill(-1)
@@ -577,7 +637,8 @@ export function reconstruct(
         ? 2
         : wings || body || round || useDepth || carving || shell || vehicle || gradientViews
           ? 10
-          : 5
+          : 5,
+      vehicle
     )
   for (let i = 0; i < position.length; i++)
     position[i] = (position[i] - (n[i % 3] + 1) * 0.5) * scale[i % 3]
@@ -595,6 +656,9 @@ export function reconstruct(
     wheels,
     vehicle,
     gradientViews,
+    gradientReport,
+    gradientCuts: tracker?.data,
+    gapCount,
     curved: curved || !!wings,
     winged: !!wings,
     building,
@@ -658,18 +722,34 @@ function march(field, w, h, l) {
   }
   return { position: new Float32Array(position), index: new Uint32Array(index) }
 }
-function smooth(p, index, passes) {
+function smooth(p, index, passes, panel = false) {
   const sum = new Float32Array(p.length),
     count = new Uint32Array(p.length / 3)
   for (const i of index) count[i]++
-  for (let k = 0; k < passes * 2; k++) {
+  // Quantized profile steps can break up a long vehicle reflection. Use
+  // a limited extra fairing pass with a sub-cell displacement budget.
+  let original
+  for (let k = 0; k < passes * 2 + (panel ? 14 : 0); k++) {
+    if (k === passes * 2) original = p.slice()
     sum.fill(0)
     for (let j = 0; j < index.length; j++) {
       const a = index[j] * 3,
         b = index[j % 3 === 2 ? j - 2 : j + 1] * 3
       for (let c = 0; c < 3; c++) sum[a + c] += p[b + c]
     }
-    const weight = k % 2 ? -0.51 : 0.55
+    const weight = original ? 0.52 : k % 2 ? -0.51 : 0.55
     for (let j = 0; j < p.length; j++) p[j] += weight * (sum[j] / count[Math.floor(j / 3)] - p[j])
+  }
+  if (original) {
+    for (let j = 0; j < p.length; j += 3) {
+      const delta = Math.hypot(
+        p[j] - original[j],
+        p[j + 1] - original[j + 1],
+        p[j + 2] - original[j + 2]
+      )
+      // Preserve narrow mirror stalks, rims and hard corners.
+      const blend = 1 / (1 + (delta / 0.83) ** 4)
+      for (let i = j; i < j + 3; i++) p[i] = original[i] + blend * (p[i] - original[i])
+    }
   }
 }

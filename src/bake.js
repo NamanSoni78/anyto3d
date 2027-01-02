@@ -152,13 +152,14 @@ export function projection(mesh, normals, photos, soft) {
   return { weights, coords, confidence }
 }
 
-function rasterize(mesh, layout, values, ao, images, gains, sample) {
+function rasterize(mesh, layout, values, ao, images, gains, sample, photos) {
   const { index } = mesh
   const { width: w, height: h, geometry: g } = layout
   const out = new Uint8ClampedArray(w * h * 4)
   const shadow = new Uint8Array(w * h)
   const finish = mesh.vehicle ? vehicleFinish(mesh) : null
-  const material = finish ? new Uint8Array(w * h) : null
+  const authored = photos?.some((p) => p.roughness)
+  const material = finish || authored ? new Uint8Array(w * h) : null
   const rgb = new Float64Array(3),
     projections = new Uint8Array(6)
   const { weights, coords } = values
@@ -199,6 +200,8 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
         let r = 0,
           g = 0,
           b = 0,
+          rough = 0,
+          roughWeight = 0,
           total = 0
         for (let h = 0; h < count; h++) {
           const k = projections[h],
@@ -213,13 +216,30 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
           const sx = coords[a * 2] * alpha + coords[b0 * 2] * beta + coords[c * 2] * gamma
           const sy = coords[a * 2 + 1] * alpha + coords[b0 * 2 + 1] * beta + coords[c * 2 + 1] * gamma
           sample(images[k], sx, sy, rgb)
+          if (authored && photos[k].roughness) {
+            const p = photos[k],
+              box = mesh.boxes[k]
+            const x = box.x + Math.floor(clamp(sx) * (box.w - 1) + 0.5)
+            const y = box.y + Math.floor(clamp(sy) * (box.h - 1) + 0.5)
+            const v = p.roughness[x + y * p.w]
+            if (v) {
+              rough += weight * v
+              roughWeight += weight
+            }
+          }
           r += weight * rgb[0] * gains[k][0]
           g += weight * rgb[1] * gains[k][1]
           b += weight * rgb[2] * gains[k][2]
           total += weight
         }
         if (material)
-          material[x + w * y] = Math.round(finish[A] * alpha + finish[B] * beta + finish[C] * gamma)
+          material[x + w * y] = Math.round(
+            roughWeight > 0.001
+              ? rough / roughWeight
+              : finish
+                ? finish[A] * alpha + finish[B] * beta + finish[C] * gamma
+                : 224
+          )
         shadow[x + w * y] = Math.round(255 * (ao[A] * alpha + ao[B] * beta + ao[C] * gamma))
         const scale = 1 / Math.max(0.001, total)
         const id = 4 * (x + w * y)
@@ -230,6 +250,19 @@ function rasterize(mesh, layout, values, ao, images, gains, sample) {
       }
   }
   return { pixels: out, shadow, material }
+}
+// Glossy panels exaggerate stair steps left by discrete silhouette rows.
+// Average only over connected faces and keep the original normal at creases.
+function polishPanels({ index }, normals) {
+  const avg = normals.slice()
+  diffuse(index, avg, 3, 10, 0.68)
+  for (let j = 0; j < normals.length; j += 3) {
+    const dot = avg[j] * normals[j] + avg[j + 1] * normals[j + 1] + avg[j + 2] * normals[j + 2]
+    const mix = smooth((dot - 0.71) / 0.24)
+    for (let a = j; a < j + 3; a++) normals[a] += mix * (avg[a] - normals[a])
+    const length = Math.hypot(normals[j], normals[j + 1], normals[j + 2]) || 1
+    for (let a = j; a < j + 3; a++) normals[a] /= length
+  }
 }
 export function bakeSurface(mesh, photos, options, progress = () => {}) {
   const fine = options.resolution >= 200,
@@ -245,6 +278,7 @@ export function bakeSurface(mesh, photos, options, progress = () => {}) {
         ? 840
         : 510
   const directions = makeNormals(mesh)
+  if (mesh.vehicle) polishPanels(mesh, directions.normals)
   const layout = chartLayout(mesh, directions, density, high ? 4096 : fine ? 3072 : medium ? 2048 : 1280)
   if (!layout) return null
   const { geometry, width, height, pad } = layout
@@ -269,7 +303,8 @@ export function bakeSurface(mesh, photos, options, progress = () => {}) {
     ao,
     images,
     gains,
-    high ? detailSampler() : sampleRGB
+    high ? detailSampler() : sampleRGB,
+    options.roughnessHints === false ? null : photos
   )
   progress(95, 'Filling texture margins')
   extrude(pixels, width, height, pad + 1)

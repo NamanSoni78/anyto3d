@@ -223,9 +223,13 @@ export class Viewer {
       // A collapsed UV triangle has no preferred direction. Supply an
       // orthogonal tangent for viewers requiring a unit glTF frame.
       for (let i = 0; i < t.count; i++) {
-        v.fromBufferAttribute(t, i)
-        if (Math.abs(v.lengthSq() - 1) < 0.0001) continue
         n.fromBufferAttribute(buffer.attributes.normal, i)
+        if (!(n.lengthSq() > 1e-12)) {
+          n.set(0, 1, 0)
+          buffer.attributes.normal.setXYZ(i, 0, 1, 0)
+        }
+        v.fromBufferAttribute(t, i)
+        if (Math.abs(v.lengthSq() - 1) < 0.0001 && Math.abs(v.dot(n)) < 0.0001) continue
         if (Math.abs(n.x) < 0.9) v.set(1, 0, 0)
         else v.set(0, 1, 0)
         v.cross(n).normalize()

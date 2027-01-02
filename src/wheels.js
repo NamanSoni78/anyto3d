@@ -115,9 +115,73 @@ function fitWheels(pairs, photos, boxes, [nx, ny, nz], manual, swap) {
     wheels.push({ cx, r })
   }
   const thickness = mean(series.map((e) => (e.ends[0].r + e.ends[1].r) * 0.5))
-  const track = mean(series.map((e) => (e.ends[1].center - e.ends[0].center) * 0.5))
+  let track = mean(series.map((e) => (e.ends[1].center - e.ends[0].center) * 0.5))
   const radius = mean(wheels.map((w) => w.r))
   if (thickness > radius * 0.74 || thickness < radius * 0.12) return null
+  // A pair of mirrors can be wider than both fenders. Fitting the axle
+  // to that bounding box pushes the tires outside the body. Use the plan
+  // at each axle, then bound isolated lateral peaks to the mirror band.
+  const mid = (nz - 1) / 2
+  const widths = new Float32Array(nx)
+  for (let x = 0; x < nx; x++) {
+    let lo = nz,
+      hi = 0
+    for (let z = 0; z < nz; z++)
+      if (pairs[2].data[x + nx * z] > 0) {
+        lo = Math.min(lo, z)
+        hi = z
+      }
+    widths[x] = Math.max(0, Math.min(mid - lo, hi - mid) + 0.5)
+  }
+  const reach = Math.max(2, Math.round(0.062 * nx))
+  const band = new Float32Array(nx)
+  let peaks = 0
+  for (let x = reach; x < nx - reach; x++) {
+    if (x < wheels[0].cx + radius || x > wheels.at(-1).cx - radius) continue
+    const typical = median(Array.from(widths.subarray(x - reach, x + reach + 1)))
+    if (typical > nz * 0.32 && widths[x] - typical > Math.max(1.5, 0.032 * nz)) {
+      peaks++
+      band[x] = typical
+    }
+  }
+  let mirrors = null
+  if (peaks > 0 && peaks < 0.095 * nx) {
+    // Extend to the shoulders of the peak so a narrow strip of mirror
+    // doesn't remain attached to the sill.
+    for (let x = 0; x < nx; x++)
+      if (band[x]) {
+        let a = x,
+          b = x
+        while (b + 1 < nx && band[b + 1]) b++
+        const pad = Math.ceil(nx * 0.017)
+        a = Math.max(0, a - pad)
+        b = Math.min(nx - 1, b + pad)
+        for (let j = a; j <= b; j++)
+          band[j] = widths[a] + ((widths[b] - widths[a]) * (j - a)) / Math.max(1, b - a)
+        x = b
+      }
+    const distances = wheels.map((w) => widths[Math.round(w.cx)])
+    const cap = mean(distances)
+    if (cap > nz * 0.35) track = Math.min(track, cap - thickness * 0.85)
+    // Recover the mirror height from the abrupt rise in the end outline
+    // around the transition between the belt line and the windows.
+    let center = ny * 0.68,
+      best = 0
+    for (let y = Math.floor(ny * 0.51); y < ny * 0.86; y++) {
+      const a = row(pairs[1], y),
+        b = row(pairs[1], y + Math.ceil(0.06 * ny))
+      if (!a.length || !b.length) continue
+      const drop = mean([
+        a.at(-1).center + a.at(-1).r - b.at(-1).center - b.at(-1).r,
+        b[0].center - b[0].r - a[0].center + a[0].r,
+      ])
+      if (drop > best) {
+        best = drop
+        center = y - ny * 0.04
+      }
+    }
+    mirrors = { band, center }
+  }
   let spare = null
   for (const direction of [-1, 1]) {
     const slice = direction < 0 ? Math.round(nx * 0.017) : nx - 1 - Math.round(nx * 0.017)
@@ -158,7 +222,7 @@ function fitWheels(pairs, photos, boxes, [nx, ny, nz], manual, swap) {
         spare = { direction, cy, cz, r: radius }
       }
   }
-  return { wheels, thickness, track, radius, spare, swap }
+  return { wheels, thickness, track, radius, spare, swap, mirrors }
 }
 
 function smoothMax(a, b, r) {
@@ -177,6 +241,12 @@ export function wheelField(plan, [nx, ny, nz]) {
   const axle = Math.max(1.1, radius * 0.15)
   return function (x, y, z, base) {
     const lateral = Math.abs(z - mid)
+    if (plan.mirrors?.band[x]) {
+      const { band, center } = plan.mirrors
+      const shoulder = band[x] - lateral
+      const height = ny * 0.063 - Math.abs(y - center)
+      base = Math.min(base, smoothMax(shoulder, height, 1.3))
+    }
     if (spare) {
       const depth = spare.direction < 0 ? x : nx - x - 1
       if (depth < half * 1.97) {

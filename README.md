@@ -32,7 +32,14 @@ To preview locally, run `npm ci`, `npm run build:web` and `python3 -m http.serve
 
 The main studio runs in the browser. **Project → Original Image to 3D** opens the original Image to 3D tool extracted from Mech3D-Focus.zip. The build adapts its startup for six-view transfer with orthographic projection, Fine detail and depth carving initially off. Export your work there before returning. That older tool's optional neural features can download third-party models. The untouched extraction is in original/Image-to-3D.html. Body Studio is excluded.
 
-## What's new in 3.3
+## What's new in 3.4
+
+- Try **Examples → Sprint · red coupe** or [download its 12-image ZIP](samples/SprintG2.zip). Six AI-generated views each have their own RGB map. The maps carry depth, confidence and roughness.
+- Make your own maps from six images using **Gradient 2 → Create maps**. Inspect the channels and the resulting cuts, repair individual pixels with brushes and download a new pack. The Lite edition can read and edit these packs. Use the web or full offline edition to estimate depth locally.
+- The importer fits gradients against the other views, limits cuts near edges and reduces the effect of conflicting estimates. The vehicle fit now accounts for the extra width at mirrors and smooths shading across body panels.
+- For known geometry, the new layered format adds precision to first hits or describes a verified gap behind a surface. [See the benchmark and limits](#red-supercar-depth-experiment).
+
+## Studio tools
 
 - **Check views** compares the three pairs of opposite outlines, flags cropped or small subjects and offers rotations or reflections when a single orientation is clearly better. Review the previews before accepting a change. A symmetric outline can hide a wrong orientation.
 - **Auto detect** can fit parallel round parts, such as boot shafts or binocular barrels, while retaining their gaps. It softens corners on irregular silhouettes with support from multiple views and looks for flat bases to keep. Try **Preserve edges** for machined parts and rectangular walls. It keeps the silhouette intersection and sharpens shading on planar faces.
@@ -84,13 +91,22 @@ Choose **Upload ZIP** for one pack, or **Images** for six loose pictures. Clean 
 
 ### Six views plus six maps
 
-Open **Examples → Red supercar** to try [a 12-image ZIP](samples/Supercar.zip). The synthetic example uses a single 3D source and simulated errors in its relative depths. **Upload ZIP** accepts these layouts.
+**Upload ZIP** accepts six named colors alone or those six colors with six registered PNG maps. The archive must have a single map format. Every map must match its own reference in resolution, orientation, crop and silhouette. Prefer opaque, raw 8-bit RGB maps up to 1600 px per side with all channels zero outside the mask. Avoid color profiles, lossy compression and interpolation. For earlier images with a nontransparent background, clean the cutout before making maps.
 
-- Six color images alone work as before.
-- For independent estimates add `Front.gradient.png` and the five other matching names. Each is grayscale, 0 outside, 1–255 on the subject, white nearest. Match the original canvas and pose. A foreground overlap below 85% fails validation.
-- For measured first-hit depths use six `.depth.png` files instead. Follow [3D.md](3D.md) for the scale. Use Auto for calibrated fusion.
+| Filename example | Data carried by one pixel |
+| --- | --- |
+| `Front.g2.png` | Relative depth in red (1 far to 255 near), confidence in green (0 excludes the pixel), roughness in blue (0 automatic, 1 smooth to 255 matte) |
+| `Front.gradient.png` | Earlier single-channel relative depth, white nearest |
+| `Front.layers.png` | Measured first hit with a fractional byte, or measured first entry, exit and next entry |
+| `Front.depth.png` | Measured linear first hit in grayscale, white nearest |
 
-**Gradient depth** starts on for relative packs. The importer fits each map to the initial volume independently. It ignores weakly correlated maps and requires four supported views spanning at least two axes. Relief is inward only, limited by local thickness and faded near edges. The switch reports accepted views. Disable it and rebuild to compare. Advanced settings let you adjust depth strength or flip polarity for dark-near inputs while keeping 0 as background. **Depth ZIP** preserves the source maps. Save the project to retain settings too. Estimated maps can miss recesses or turn reflections into dents. They cannot establish unseen geometry.
+**For AI images or photos**, use [3D.md](3D.md) or start with the six colors. Choose **Gradient 2 → Create maps** to run Depth Anything V2 Small twice on each view. The second pass flips the original horizontally and the studio maps both predictions back to the same pixels. Agreement increases confidence. A stable prediction can still be wrong. The studio leaves blue at zero for automatic materials. The Sprint demo has additional roughness hints based on its particular paint, glass and tire colors.
+
+**Inspect G2** shows depth, confidence, roughness, packed RGB and source color. After a build with accepted maps, **Depth cuts** projects the removed cells onto each camera in orange. The count excludes sub-cell edits and smoothing. A skipped camera can show cuts made by the others. Click a source thumbnail to paint confidence, roughness or depth. For instance, paint confidence at 0% over a reflection that the estimator mistakes for a dent. Use **Undo** as needed, then **Apply changes** and generate again. **Download 12 images** saves a reusable ZIP with the edits. Save a project to keep settings such as depth strength and direction as well.
+
+**Fitted** means at least four views agree closely enough to fit the relative depth to the initial solid. **Local** means weaker signals can contribute limited cuts where other views also support them. When there is no strong set, local carving requires two complete opposing pairs. The inspector marks unreliable maps **Skipped**. Under **Advanced**, adjust depth strength, flip dark-near maps or switch off roughness hints. Inspect the result in Solid. Very thin details, shadows and reflections can confuse depth estimation, and hidden surfaces can differ from the actual object.
+
+**For known geometry**, see the renderer instructions in [3D.md](3D.md) and try [the layered supercar](samples/SupercarLayers.zip). Measured distances must use a common object scale and orthographic rays. For `.layers.png`, a zero blue byte means green carries fractional precision. A positive blue byte means green and blue encode an exit and subsequent entry. These intervals can represent air that is completely invisible in color photos. They require a renderer or measured data. Inventing them from predicted depth can cut holes in a solid object.
 
 ## Choose the right reconstruction
 
@@ -110,7 +126,7 @@ Open **Examples → Red supercar** to try [a 12-image ZIP](samples/Supercar.zip)
 | AI surface detail | Adds limited relief using Depth Anything V2 Small locally. Try it on shallow recesses. Compare with it off. Predicted depth is relative and can mistake shadows for geometry. |
 | Carve depth | Paint a recess as a fraction of the available thickness on a given view. Restore clears strokes. |
 
-**Draft**, **Standard**, **Fine** and **Ultra** use 88, 160, 240 and 320 cells on the longest axis. Ultra supports 128-cell block builds. On blended meshes it enables up to 4096-pixel atlases with bounded bicubic filtering. Fine enables extra texture detail for uploads when the browser reports at least 8 GB device memory. AI depth uses a target of 336 pixels on Draft and Standard, 420 on Fine and 518 on Ultra. Larger grids and textures can require substantial memory. Try Fine or Standard if a build exceeds the device limits. Start with Draft, inspect Solid, then use Fine for delivery. Under Advanced settings set known proportions, allow a two-cell alignment tolerance, adjust AI strength or select a short or shaggy coat. Turning off blending uses a simpler six-tile projection. Very thin spokes, chains and whiskers are especially sensitive to resolution. Fine with AI can use substantial memory and CPU.
+**Draft**, **Standard**, **Fine** and **Ultra** use 88, 160, 240 and 320 cells on the longest axis. Ultra supports 128-cell block builds. On blended meshes it enables up to 4096-pixel atlases with bounded bicubic filtering. Fine enables extra texture detail for uploads when the browser reports at least 8 GB device memory. Gradient 2 generation uses 378 pixels for Draft and Standard and 518 for Fine and Ultra. The single-pass AI detail option uses a target of 336 pixels on Draft and Standard, 420 on Fine and 518 on Ultra. Larger grids and textures can require substantial memory. Try Fine or Standard if a build exceeds the device limits. Start with Draft, inspect Solid, then use Fine for delivery. Under Advanced settings set known proportions, allow a two-cell alignment tolerance, adjust AI strength or select a short or shaggy coat. Turning off blending uses a simpler six-tile projection. Very thin spokes, chains and whiskers are especially sensitive to resolution. Fine with AI can use substantial memory and CPU.
 
 ## Inspect and export
 
@@ -136,6 +152,7 @@ Use Node.js 22 or 24 and npm. Run `npm ci`, then `npm run build` or `npm start`.
 
 - For the 3.1 subject gallery, run `node tests/wildlife.mjs Zebra Angel Villa Arch Ranger Bridge` after building, then `node scripts/showcase.mjs Zebra Angel Villa Arch Ranger Bridge` and `node scripts/gallery.mjs --creative`.
 
+- `npm run test:gradients` checks the web build, map inspector, brush edits, undo and lossless G2 channel export in Chromium.
 - `npm run test:finish` exercises the map download, grading, saved project, mobile layout and extra texture resolution.
 - For the 3.2 gallery, run `node tests/wildlife.mjs WildTiger Jug VideoCam Croissant Villa Shell Watering Zebra Cake` then `node scripts/showcase.mjs WildTiger Jug VideoCam Croissant Villa Shell Watering Zebra Cake` and `node scripts/gallery.mjs --realism`. The optional OpenJug case uses the same input as Jug with the hollow preset.
 
@@ -143,16 +160,47 @@ Use Node.js 22 or 24 and npm. Run `npm ci`, then `npm run build` or `npm start`.
 
 ### Red supercar depth experiment
 
-Run `node tests/benchmark-car.mjs` for a Fine grid or append a resolution such as `160`. The benchmark samples the original 690 × 183 × 308 synthetic volume at reconstructed cell centers. It measures occupied volume intersection over union before mesh extraction. This measures shape only. A close silhouette can hide a large volume error.
+The [Sprint pack](samples/SprintG2.zip) starts from a [new image sheet](samples/Sprint-sheet.png). The images were split, isolated and estimated separately. To repeat the full paired inference at 518 px with the demo material preset, run the following commands from the repository root. Choose a new output filename each time.
 
-| Input | Fine volume IoU | Accepted relative maps |
-| --- | ---: | ---: |
-| Six colors | 90.44% | — |
-| Six colors + simulated gradients at 50% strength | 93.26% | 6 |
-| Six colors + simulated gradients at 100% | 93.60% | 6 |
-| Six colors + simulated gradients at 150% | 92.62% | 6 |
-| Six colors + simulated gradients at 200% | 92.37% | 6 |
-| Six colors + independent AI maps | 90.44% | 0 |
-| Six colors + calibrated depth | 98.79% | — |
+```sh
+npm ci
+npm run model
+node scripts/gradient-pack.mjs samples/Sprint.zip Sprint-test.zip --red-car
+```
 
-The simulated gradients start from known first hits, rescale each view independently, vary gamma by camera and add noise. The separate AI run used Depth Anything V2 Small on each color view at 518 pixels. The guard skipped this set because too few maps agreed with the hull. The results describe one synthetic car. They do not establish how reliably an image editor can predict depth from real photos.
+For other subjects, omit `--red-car`. The script accepts six named color PNGs up to 1600 pixels per side. The demo recovered five local estimates at Fine. The underside was too uncertain for depth fitting. Small ridges remain at the rear deck and around the mirrors. The 96% silhouette fit describes the six projected outlines. There is no reference mesh for this AI design, so its true volume accuracy is unknown.
+
+The picture below is a view of the exported GLB, scaled to 4.6 m along the longest axis. [Inspect where the five accepted views removed material](validation/sprint-cuts.jpg).
+
+![Reconstruction of the red Sprint coupe from six color views with six estimated maps](validation/sprint.jpg)
+
+#### Controlled comparisons
+
+For quantitative results we used a **different car** with known 690 × 183 × 308 voxel occupancy. Run `node scripts/depth-experiment.mjs` and then `node tests/benchmark-car.mjs`. Append `160` or `320` to the second command for another grid size. The default is Fine (240). The table reports 3D intersection over union of occupied cells sampled at the same locations before mesh extraction. A larger fraction means better volume overlap. This metric does not measure texture quality or photorealism.
+
+| Evidence on the same six renders | Volume overlap |
+| --- | ---: |
+| Color images alone | 90.44% |
+| Single-pass AI estimates, older fitting | 90.44% |
+| Same AI estimates, new fitting | 90.60% |
+| Two AI passes per view, confidence from agreement | 90.80% |
+| Simulated noisy relative depth, older fitting | 93.60% |
+| Same noisy depth, new fitting | 96.99% |
+| Corrupted center strips, full confidence | 92.18% |
+| Same corruption, affected pixels excluded with green = 0 | 95.62% |
+| Measured grayscale first hits | 98.79% |
+| Measured entry, exit and re-entry where available | 99.43% |
+| High-precision measured first hits | 99.98% |
+
+The [simulated maps](samples/SupercarG2.zip) start from real first intersections of this reference volume, with independent rescaling, gamma changes and noise. Their red channel is identical to the [earlier relative pack](samples/Supercar.zip). The improvement on that pair comes from the new fitting. Blue affects the material only. On those maps, 50%, 100%, 150% and 200% depth strength gave 94.87%, 96.99%, 93.60% and 90.09% respectively. Start at 100%.
+
+The measured rows use renderer data unavailable from ordinary photos. High precision was best on this particular car. In a separate test, six first-hit images of a solid cube and a cube with a sealed cavity were identical. Measured layers recovered the correct hollow volume of 87.5% of the solid. See [the channel tests](tests/channels.test.js).
+
+For additional known shapes, run `node --test tests/animals.test.js`. The stylized fox and elephant fixtures have a 128-cell longest axis. In these tests the simulated inputs apply a nonlinear transform to measured first hits. The paired AI inputs come from the color images alone.
+
+| Fixture | Six colors | Older simulated | New simulated | Paired AI |
+| --- | ---: | ---: | ---: | ---: |
+| Fox | 84.32% | 86.77% | 89.65% | 84.32% |
+| Elephant | 78.94% | 84.26% | 94.88% | 79.46% |
+
+Weak paired estimates on the fox were skipped. The automatic depth improvements are modest on these fixtures. None of these experiments establishes accuracy on arbitrary photographs, moving subjects or unseen surfaces.

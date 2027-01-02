@@ -1,6 +1,7 @@
+import { decodeMap } from '../src/map-codec.js'
 import { reconstruct } from '../src/reconstruct.js'
 import { PNG } from 'pngjs'
-import { readFileSync as read } from 'node:fs'
+import { readFileSync as read, existsSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import { views, cutout } from '../src/images.js'
 import { gunzipSync } from 'node:zlib'
@@ -11,27 +12,49 @@ const [X, Y, Z] = [690, 183, 308],
   ref = gunzipSync(read('tests/fixtures/supercar.vox.gz'))
 const source = unzipSync(read('samples/Supercar.zip')),
   alternate = unzipSync(read('tests/fixtures/supercar-maps.zip'))
-console.log('Source | Strength | Volume IoU | Accepted gradients | Mean silhouette IoU')
-for (const id of ['', 'Measured', 'Gradient', 'AI']) {
-  const files = id === 'Gradient' ? source : { ...source, ...alternate }
+const cases = [
+  ['Colors', source],
+  ['V1', source, 'gradient', true],
+  ['V2', source, 'gradient'],
+  ['AI-v1', alternate, 'gradient', true],
+  ['AI-v2', alternate, 'gradient'],
+  ['Paired AI', 'tests/fixtures/supercar-paired.zip', 'g2'],
+  ['G2', 'samples/SupercarG2.zip', 'g2'],
+  ['Corrupted', 'samples/SupercarG2.zip', 'g2'],
+  ['Masked', 'samples/SupercarG2.zip', 'g2'],
+  ['Measured', alternate, 'depth'],
+  ['Layers', 'samples/SupercarLayers.zip', 'layers'],
+]
+if (existsSync('test-output/g2/SupercarPrecise.zip'))
+  cases.push(['Precise', 'test-output/g2/SupercarPrecise.zip', 'layers'])
+console.log('Source | Strength | Volume IoU | Accepted gradients | Mean silhouette IoU | Gap cuts')
+for (const [id, src, kind, legacy] of cases) {
+  const files = typeof src === 'string' ? unzipSync(read(src)) : src
   const photos = views.map(([name]) => {
-    const { width: w, height: h, data: rgba } = PNG.sync.read(Buffer.from(files[name + '.png']))
+    const { width: w, height: h, data: rgba } = PNG.sync.read(Buffer.from(source[name + '.png']))
     const p = { w, h, rgba }
     p.mask = cutout(p)
-    if (id) {
-      const d = PNG.sync.read(
-        Buffer.from(files[name + (id === 'Measured' ? '.depth.png' : '.gradient.png')])
-      ).data
-      p[id === 'Measured' ? 'surface' : 'gradient'] = p.mask.map((_, k) => d[4 * k])
+    if (kind) {
+      const image = PNG.sync.read(Buffer.from(files[name + '.' + kind + '.png']))
+      Object.assign(p, decodeMap(p, { w: image.width, h: image.height, rgba: image.data }, kind))
+    }
+    // Identical local corruption on the center strip. Only G changes.
+    if (id === 'Corrupted' || id === 'Masked') {
+      for (let k = 0; k < p.mask.length; k++)
+        if (p.mask[k] && Math.abs((k % w) - w * 0.5) < w * 0.075) {
+          p.gradient[k] = Math.max(1, p.gradient[k] - 60)
+          if (id === 'Masked') p.certainty[k] = 0
+        }
     }
     return p
   })
   const gradient = !!photos[0].gradient
-  for (const strength of gradient ? [0.5, 1, 1.5, 2] : [1]) {
+  for (const strength of id === 'V2' ? [0.5, 1, 1.5, 2] : [1]) {
     let score
     const m = reconstruct(photos, {
       resolution: +process.argv[2] || 240,
       gradient,
+      legacy,
       strength,
       inspect(field, [nx, ny, nz], w, stride) {
         let both = 0,
@@ -55,7 +78,8 @@ for (const id of ['', 'Measured', 'Gradient', 'AI']) {
       strength,
       score.toFixed(5),
       m.gradientViews,
-      (m.scores.reduce((a, b) => a + b, 0) / 6).toFixed(5)
+      (m.scores.reduce((a, b) => a + b, 0) / 6).toFixed(5),
+      m.gapCount
     )
   }
 }

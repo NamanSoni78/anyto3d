@@ -28,7 +28,9 @@ for (const name of names.length ? names : ['Tiger', 'Expedition', 'Cottage']) {
       part = { w: decoded.width, h: decoded.height, rgba: decoded.data }
     }
     // Clean a continuous white studio backdrop. Retain light fur and glints.
-    const mode = ['Cottage', 'Tiger', 'Expedition', 'Villa', 'Zebra'].includes(name) ? 'edge' : 'auto'
+    const mode = ['Cottage', 'Tiger', 'Expedition', 'Villa', 'Zebra', 'Sprint'].includes(name)
+      ? 'edge'
+      : 'auto'
     const mask = cutout(part, mode, 24)
     const { w: width, h: height, rgba: data } = part
     console.log(name, view, width, height, bounds({ ...part, mask }))
